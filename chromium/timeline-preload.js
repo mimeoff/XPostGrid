@@ -24,6 +24,8 @@ function startReader() {
     let scheduled = false;
     let loadTimer;
     let loading = false;
+    // Card count at the last automatic fill, so an exhausted timeline is not retried endlessly.
+    let autoFillCount = -1;
     const cards = new Map();
     const toolbarControls = new Map();
     const studioRows = new Set();
@@ -187,6 +189,7 @@ function startReader() {
             finishLoading();
             cardSizes.disconnect();
             cards.clear();
+            autoFillCount = -1;
             grid.replaceChildren();
             panel.scrollTop = 0;
         }
@@ -227,6 +230,10 @@ function startReader() {
             !(sidebarMenu && (element.contains(sidebarMenu) || sidebarMenu.contains(element))));
         panel.hidden = !enabled || cards.size === 0 || nativeSurface;
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
+        if (!loading && autoFillCount !== cards.size && nearBottom()) {
+            autoFillCount = cards.size;
+            loadWhenNearBottom();
+        }
     }
 
     function scheduleSync() {
@@ -238,8 +245,9 @@ function startReader() {
         });
     }
 
+    // Keep one screen of cards ready below the viewport; this also fills a screen that is not yet full.
     function nearBottom() {
-        return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 64;
+        return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= panel.clientHeight;
     }
 
     function finishLoading() {
@@ -280,6 +288,7 @@ function startReader() {
     }
 
     panel.addEventListener('scroll', loadWhenNearBottom, { passive: true });
+    window.addEventListener('resize', scheduleSync, { passive: true });
     panel.addEventListener('wheel', event => {
         if (event.deltaY > 0) loadWhenNearBottom();
     }, { passive: true });
