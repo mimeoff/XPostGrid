@@ -706,6 +706,8 @@ function nativePost(copy) {
     const video = own('[data-testid="videoPlayer"], [data-testid="videoComponent"]')[0];
     const poster = video?.querySelector('video')?.poster || video?.querySelector('img')?.src;
     const videoBounds = video?.getBoundingClientRect();
+    // The same picture comes at different sizes (?name=small, &format=jpg), so it is compared without the query.
+    const mediaKey = url => url.split('?')[0].replace(/\.(jpe?g|png|webp)$/i, '');
     const link = own('[data-testid="card.wrapper"]')[0];
     const linkImage = link?.querySelector('img')?.src;
     const linkBounds = link?.querySelector('img')?.closest('div[style], a')?.getBoundingClientRect();
@@ -739,8 +741,11 @@ function nativePost(copy) {
         runs: textRuns(main),
         note,
         showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
-        photos: own('[data-testid="tweetPhoto"]').filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]'))
-            .map(photo).filter(Boolean),
+        // X wraps a video in a tweetPhoto too, and may show its poster as a plain image: neither is a photo of its own.
+        photos: own('[data-testid="tweetPhoto"]')
+            .filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]')
+                && !element.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], video'))
+            .map(photo).filter(item => item && (!poster || mediaKey(item.url) !== mediaKey(poster))),
         video: poster ? (() => {
             const id = copy.dataset.xReaderPath.split('/').pop();
             const file = postVideos.get(id)?.[0];

@@ -487,9 +487,11 @@ struct InlineVideo: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                 }
             }
-            // Clicking anywhere on the cover plays it, instead of opening the post like the rest of the card.
-            .cardControl(enabled: player == nil && !isGIF, action: start)
-            .help(player == nil && !isGIF ? (file == nil ? "打开帖子播放" : "播放") : "")
+            // A click on the video plays or pauses it instead of opening the post like the rest of the card. While
+            // it plays, the player view itself toggles (so its own controls keep their clicks); this only keeps
+            // that click from reaching the card.
+            .cardControl { if player == nil, !isGIF { start() } }
+            .help(isGIF ? "" : player == nil ? (file == nil ? "打开帖子播放" : "播放") : "点按暂停或继续播放")
             .overlay(alignment: .bottomLeading) {
                 if isGIF {
                     Text("GIF")
@@ -547,10 +549,28 @@ struct PlayerView: NSViewRepresentable {
     let player: AVPlayer
     let controls: Bool
 
+    /// Plays or pauses on a click on the picture; clicks on the floating controls go to the controls as before.
+    final class ClickToggleView: AVPlayerView {
+        var toggles = true
+
+        override func mouseDown(with event: NSEvent) {
+            guard toggles, let player else { return super.mouseDown(with: event) }
+            if event.clickCount > 1 { return super.mouseDown(with: event) }
+            if player.rate == 0 {
+                if let item = player.currentItem, item.currentTime() >= item.duration { player.seek(to: .zero) }
+                player.play()
+            } else {
+                player.pause()
+            }
+        }
+    }
+
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+        let view = ClickToggleView()
+        view.toggles = controls
         view.player = player
-        view.controlsStyle = controls ? .floating : .none
+        // A slim bar along the bottom edge: the floating panel covers most of a video this small.
+        view.controlsStyle = controls ? .inline : .none
         view.videoGravity = .resizeAspect
         view.allowsPictureInPicturePlayback = controls
         view.showsFullScreenToggleButton = controls
