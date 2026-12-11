@@ -212,7 +212,7 @@ struct FeedCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
     }
 }
 
@@ -327,7 +327,7 @@ struct MediaImage: View {
                     Rectangle().fill(.quaternary)
                 }
             }
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 10))
     }
 }
 
@@ -355,7 +355,7 @@ struct PhotoGrid: View {
                         .clipped()
                 }
             }
-            .clipShape(.rect(cornerRadius: 14))
+            .clipShape(.rect(cornerRadius: 10))
         }
     }
 }
@@ -367,7 +367,7 @@ struct LinkPreview: View {
         VStack(alignment: .leading, spacing: 0) {
             if let image = link.image {
                 MediaImage(media: .init(url: image, aspect: link.aspect))
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
             }
             Text(link.title)
                 .font(.callout)
@@ -375,8 +375,8 @@ struct LinkPreview: View {
                 .lineLimit(3)
                 .padding(10)
         }
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
-        .clipShape(.rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+        .clipShape(.rect(cornerRadius: 10))
     }
 }
 
@@ -399,7 +399,7 @@ struct QuoteView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
     }
 }
 
@@ -479,7 +479,7 @@ struct InlineVideo: View {
             .overlay {
                 if let player {
                     PlayerView(player: player, controls: !isGIF)
-                        .clipShape(.rect(cornerRadius: 14))
+                        .clipShape(.rect(cornerRadius: 10))
                 } else if !isGIF {
                     Image(systemName: "play.fill")
                         .font(.title2)

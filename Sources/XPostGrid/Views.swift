@@ -189,6 +189,8 @@ struct TopicBar: View {
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
                 }
+                // When every topic fits, the row sits in the middle of the bar instead of at its leading edge.
+                .frame(minWidth: viewport, alignment: .center)
             }
             .scrollPosition($scrollPosition)
             .onScrollGeometryChange(for: [CGFloat].self) { geometry in

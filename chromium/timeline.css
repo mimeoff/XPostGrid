@@ -90,7 +90,7 @@
         linear-gradient(var(--glass-fill), var(--glass-fill)) padding-box,
         var(--glass-rim) border-box;
     box-shadow: var(--glass-highlight), var(--glass-shadow);
-    border-radius: 20px;
+    border-radius: 16px;
     cursor: pointer;
     transition: background .2s ease, box-shadow .2s ease, translate .2s ease;
 }
