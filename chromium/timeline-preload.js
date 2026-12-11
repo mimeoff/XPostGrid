@@ -24,6 +24,8 @@ function startReader() {
     let scheduled = false;
     let loadTimer;
     let loading = false;
+    // True from the moment X routes to /compose/ over the cards until its last dialog has gone.
+    let composerOverlay = false;
     // Card count at the last automatic fill, so an exhausted timeline is not retried endlessly.
     let autoFillCount = -1;
     const cards = new Map();
@@ -156,11 +158,16 @@ function startReader() {
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
         // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
-        // which stay in place so the reader returns to the same spot after it closes.
-        const composer = enabled && timelineKey && cards.size > 0 && /^\/compose\//.test(location.pathname) &&
-            dialogs.some(node => node.querySelector('[data-testid^="tweetTextarea_"]'));
-        document.documentElement.classList.toggle('x-reader-composer-open', Boolean(composer));
-        if (composer) {
+        // which stay in place so the reader returns to the same spot after it closes. X changes the URL
+        // before its dialog renders and keeps the dialog briefly after leaving /compose/, so the cards stay
+        // visible across both gaps instead of flashing the native page.
+        if (/^\/compose\//.test(location.pathname)) {
+            composerOverlay = enabled && Boolean(timelineKey) && cards.size > 0;
+        } else if (!dialogs.length) {
+            composerOverlay = false;
+        }
+        document.documentElement.classList.toggle('x-reader-composer-open', composerOverlay);
+        if (composerOverlay) {
             finishLoading();
             panel.hidden = false;
             return;

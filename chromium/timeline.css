@@ -131,6 +131,21 @@ html.x-reader-composer-open #react-root > div {
     z-index: 11 !important;
 }
 
+@keyframes x-reader-fade-in { from { opacity: 0; } }
+@keyframes x-reader-pop-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+
+html.x-reader-composer-open #layers [data-testid="mask"] {
+    animation: x-reader-fade-in .18s ease-out;
+}
+
+html.x-reader-composer-open #layers [role="dialog"][aria-modal="true"] {
+    animation: x-reader-pop-in .2s cubic-bezier(.2, .8, .2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html.x-reader-composer-open #layers :is([data-testid="mask"], [role="dialog"][aria-modal="true"]) { animation: none; }
+}
+
 html.x-reader-composer-open #react-root :is(main[role="main"], header[role="banner"]),
 html.x-reader-composer-open #layers :is([data-testid="GrokDrawer"], [data-testid="chat-drawer-root"]) {
     visibility: hidden !important;
