@@ -88,6 +88,18 @@ final class ReaderModel: NSObject, ObservableObject {
         didSet { UserDefaults.standard.set(sidebarVisible, forKey: "sidebarVisible") }
     }
     /// Native SwiftUI cards in Liquid Glass instead of the web cards.
+    /// The window toolbar is hidden while the cards are scrolled down.
+    @Published private(set) var toolbarHidden = false
+
+    /// When the toolbar last appeared or went away: its height moves the content, which is not the user scrolling.
+    private(set) var toolbarChanged = Date.distantPast
+
+    func setToolbarHidden(_ hidden: Bool) {
+        guard hidden != toolbarHidden else { return }
+        toolbarChanged = Date()
+        withAnimation(.smooth(duration: 0.25)) { toolbarHidden = hidden }
+    }
+
     @Published var nativeCards: Bool {
         didSet {
             UserDefaults.standard.set(nativeCards, forKey: "nativeCards")
@@ -250,9 +262,16 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     private var nearBottom: Bool?
+    private var nearBottomSent = Date.distantPast
+    /// Tells the page whether the cards are near their end, so it loads more. Being near the end is also sent again
+    /// (at most every 1.5 s) when the cards grow or a load ends while the end is still in view: otherwise the page
+    /// would stop once a page of posts was not enough to move the end out of view.
     func nativeScrolled(nearBottom: Bool) {
-        guard nearBottom != self.nearBottom else { return }
+        let repeated = nearBottom && nearBottom == self.nearBottom
+        if repeated, Date().timeIntervalSince(nearBottomSent) < 1.5 { return }
+        if !repeated, nearBottom == self.nearBottom { return }
         self.nearBottom = nearBottom
+        nearBottomSent = Date()
         send("reader:native-scroll", [nearBottom])
     }
 
@@ -307,7 +326,14 @@ final class ReaderModel: NSObject, ObservableObject {
         case "reader:posts":
             guard let json = args.first as? String, json.utf8.count <= 20_000_000,
                   let feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
+            let loadEnded = !self.feed.status.isEmpty && feed.status.isEmpty
             self.feed = feed
+            if loadEnded, nearBottom == true {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if self?.nearBottom == true { self?.nativeScrolled(nearBottom: true) }
+                }
+            }
         case "reader:open-notification":
             guard webView.url?.path.hasPrefix("/notifications") == true, let destination = args.first as? String,
                   destination.count <= 2000, let url = URL(string: destination, relativeTo: Self.home)?.absoluteURL,

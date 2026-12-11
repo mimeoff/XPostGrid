@@ -94,6 +94,8 @@ struct NativeFeedView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var position = ScrollPosition(edge: .top)
     @State private var layout = ColumnLayout()
+    /// Where the scrolling last changed direction; the toolbar hides or comes back once it has moved far enough.
+    @State private var scrollTurn: CGFloat = 0
 
     /// Column sizes for the window's width: one full-width column on a narrow window, more columns of
     /// 340–560pt as it widens, and on a very wide window the columns stop growing and sit in the middle.
@@ -159,18 +161,49 @@ struct NativeFeedView: View {
                 .padding(spacing)
             }
             .scrollPosition($position)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
+            .onScrollGeometryChange(for: [CGFloat].self) { geometry in
+                // The page keeps about a screen and a half of cards ready below. The content height is watched too,
+                // so the end being still in view after new cards arrived asks for more again.
+                let near = geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
                     <= geometry.containerSize.height * 1.5
-            } action: { _, near in
-                // (The page keeps about a screen and a half of cards ready below.)
-                model.nativeScrolled(nearBottom: near)
+                return [near ? 1 : 0, (geometry.contentSize.height / 200).rounded()]
+            } action: { _, value in
+                model.nativeScrolled(nearBottom: value[0] == 1)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { old, new in
+                toolbarFollowsScroll(from: old, to: new)
             }
             .onChange(of: model.feed.timeline) {
+                model.setToolbarHidden(false)
                 position.scrollTo(edge: .top)
             }
         }
         .background(backdrop)
+    }
+
+    /// Scrolling down hides the toolbar to give the cards the whole window; scrolling back up (or reaching the top)
+    /// brings it back. Small movements either way are ignored, so it does not flicker.
+    private func toolbarFollowsScroll(from old: CGFloat, to new: CGFloat) {
+        if new < 24 {
+            scrollTurn = new
+            model.setToolbarHidden(false)
+            return
+        }
+        let delta = new - old
+        if delta == 0 { return }
+        if Date().timeIntervalSince(model.toolbarChanged) < 0.5 {
+            scrollTurn = new
+            return
+        }
+        // A change of direction starts a new run.
+        if (delta > 0) != (old > scrollTurn) { scrollTurn = old }
+        if new - scrollTurn > 48 {
+            model.setToolbarHidden(true)
+        } else if scrollTurn - new > 48 {
+            model.setToolbarHidden(false)
+        }
     }
 
     /// Each card keeps the column it was first given (so a card, and a video playing in it, is never rebuilt

@@ -47,6 +47,9 @@ struct ContentView: View {
                 .navigationTitle("XPostGrid")
                 .navigationSubtitle(model.status)
                 .toolbar { toolbar }
+                // Only the native cards scroll in the app, so the web views always keep the toolbar.
+                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled ? .hidden : .visible,
+                                   for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in
             PostSheet(request: request, onFailure: model.postFailed) { model.post = nil }
