@@ -35,14 +35,14 @@ struct ContentView: View {
                 // While X's composer or a menu is open the (then transparent) page goes over the native cards.
                 WebView(webView: model.webView)
                     .zIndex(model.feed.overlay ? 1 : 0)
-                if model.nativeCards && model.cardsEnabled && model.feed.visible {
+                if model.nativeCards && model.cardsEnabled && (model.feed.visible || model.startingUp) {
                     NativeFeedView(model: model)
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 1)
                 }
             }
             .coordinateSpace(.named("detail"))
-            .animation(.smooth(duration: 0.2), value: model.nativeCards && model.feed.visible)
+            .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
                 .navigationTitle("XPostGrid")
                 .navigationSubtitle(model.status)

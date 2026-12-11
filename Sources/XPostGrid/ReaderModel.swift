@@ -95,8 +95,12 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
     /// What the page script last sent for the native cards.
+    /// From launch until the first posts arrive: the native cards show placeholders over the still blank page.
+    /// Ends early when X goes somewhere else (sign-in) or takes too long, so its page is never hidden for good.
+    @Published private(set) var startingUp = true
     @Published private(set) var feed = Feed() {
         didSet {
+            if startingUp, feed.visible, !feed.posts.isEmpty { startingUp = false }
             // Transparent only while X's composer or a menu floats over the native cards: X's page fails to
             // start ("Something went wrong") when the web view is transparent from the beginning.
             if feed.overlay != oldValue.overlay { webView.setValue(!feed.overlay, forKey: "drawsBackground") }
@@ -155,6 +159,10 @@ final class ReaderModel: NSObject, ObservableObject {
             MainActor.assumeIsolated { self?.updateNavigation() }
         }
         webView.load(URLRequest(url: Self.home))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            self?.startingUp = false
+        }
         #if DEBUG_PROBE
         DebugProbe.start(feed: webView)
         #endif
@@ -375,6 +383,9 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     private func updateNavigation() {
+        if startingUp, let url = webView.url, url.path != "/home", url.absoluteString != "about:blank" {
+            startingUp = false
+        }
         guard isXURL(webView.url), let path = webView.url?.path else {
             active = nil
             return

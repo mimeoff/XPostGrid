@@ -1,4 +1,5 @@
 import AVKit
+import ImageIO
 import SwiftUI
 
 // MARK: Data sent by the page script
@@ -94,27 +95,61 @@ struct NativeFeedView: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var layout = ColumnLayout()
 
-    private let spacing: CGFloat = 14
-    private let minimumColumn: CGFloat = 380
+    /// Column sizes for the window's width: one full-width column on a narrow window, more columns of
+    /// 340–560pt as it widens, and on a very wide window the columns stop growing and sit in the middle.
+    private struct Grid {
+        let spacing: CGFloat
+        let count: Int
+        let columnWidth: CGFloat
+        let contentWidth: CGFloat
+
+        init(width: CGFloat) {
+            spacing = width < 720 ? 10 : 14
+            let minimum: CGFloat = 340
+            let maximum: CGFloat = 560
+            let available = max(0, width - spacing * 2)
+            let fitting = max(1, Int((available + spacing) / (minimum + spacing)))
+            count = min(fitting, 6)
+            let even = (available - spacing * CGFloat(count - 1)) / CGFloat(count)
+            columnWidth = count == 1 ? min(available, 680) : min(even, maximum)
+            contentWidth = columnWidth * CGFloat(count) + spacing * CGFloat(count - 1)
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width - spacing * 2
-            let count = max(1, Int((width + spacing) / (minimumColumn + spacing)))
-            let columnWidth = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
+            let grid = Grid(width: geometry.size.width)
+            let spacing = grid.spacing
+            let loadingFirstScreen = model.feed.posts.isEmpty && (!model.feed.status.isEmpty || model.startingUp)
             ScrollView {
                 VStack(spacing: 12) {
                     HStack(alignment: .top, spacing: spacing) {
-                        ForEach(Array(columns(count: count, width: columnWidth).enumerated()), id: \.offset) { _, cards in
-                            LazyVStack(spacing: spacing) {
-                                ForEach(cards) { card in
-                                    FeedCardView(card: card, model: model)
+                        if loadingFirstScreen {
+                            // Placeholder cards fill the first screen while X's first page loads.
+                            ForEach(0..<grid.count, id: \.self) { column in
+                                VStack(spacing: spacing) {
+                                    ForEach(0..<4, id: \.self) { row in
+                                        SkeletonCard(seed: column * 4 + row)
+                                    }
                                 }
+                                .frame(width: grid.columnWidth)
                             }
-                            .frame(width: columnWidth)
+                        } else {
+                            ForEach(Array(columns(count: grid.count, width: grid.columnWidth).enumerated()),
+                                    id: \.offset) { _, cards in
+                                LazyVStack(spacing: spacing) {
+                                    ForEach(cards) { card in
+                                        FeedCardView(card: card, model: model)
+                                    }
+                                }
+                                .frame(width: grid.columnWidth)
+                            }
                         }
                     }
-                    if !model.feed.status.isEmpty {
+                    .frame(width: grid.contentWidth)
+                    .frame(maxWidth: .infinity)
+                    .animation(.smooth(duration: 0.25), value: grid.count)
+                    if !model.feed.status.isEmpty, !loadingFirstScreen {
                         Text(model.feed.status)
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -126,8 +161,9 @@ struct NativeFeedView: View {
             .scrollPosition($position)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
-                    <= geometry.containerSize.height
+                    <= geometry.containerSize.height * 1.5
             } action: { _, near in
+                // (The page keeps about a screen and a half of cards ready below.)
                 model.nativeScrolled(nearBottom: near)
             }
             .onChange(of: model.feed.timeline) {
@@ -147,7 +183,7 @@ struct NativeFeedView: View {
             let index = layout.column[card.id] ?? (heights.indices.min { heights[$0] < heights[$1] } ?? 0)
             layout.column[card.id] = index
             columns[index].append(card)
-            heights[index] += estimatedHeight(card, width: width) + spacing
+            heights[index] += estimatedHeight(card, width: width) + 14
         }
         return columns
     }
@@ -303,7 +339,7 @@ struct Avatar: View {
     let size: CGFloat
 
     var body: some View {
-        AsyncImage(url: url.flatMap(URL.init(string:))) { image in
+        CachedImage(url: url.flatMap(URL.init(string:))) { image in
             image.resizable().scaledToFill()
         } placeholder: {
             Circle().fill(.quaternary)
@@ -321,7 +357,7 @@ struct MediaImage: View {
         Color.clear
             .aspectRatio(max(0.6, min(maxAspect, media.aspect)), contentMode: .fit)
             .overlay {
-                AsyncImage(url: URL(string: media.url)) { image in
+                CachedImage(url: URL(string: media.url)) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Rectangle().fill(.quaternary)
@@ -346,7 +382,7 @@ struct PhotoGrid: View {
                     Color.clear
                         .aspectRatio(photos.count == 2 ? 0.8 : 1.3, contentMode: .fit)
                         .overlay {
-                            AsyncImage(url: URL(string: photo.url)) { image in
+                            CachedImage(url: URL(string: photo.url)) { image in
                                 image.resizable().scaledToFill()
                             } placeholder: {
                                 Rectangle().fill(.quaternary)
@@ -644,5 +680,123 @@ final class VideoFullScreen: NSObject, NSWindowDelegate {
         (window?.contentView as? AVPlayerView)?.player = nil
         window?.delegate = nil
         window = nil
+    }
+}
+
+// MARK: First screen
+
+/// A card-shaped placeholder shown while the first posts load, with a soft pulse.
+struct SkeletonCard: View {
+    let seed: Int
+    @State private var dim = false
+
+    var body: some View {
+        let lines = [3, 2, 4, 2, 3, 1][seed % 6]
+        let media = seed % 3 != 1
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(.quaternary).frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(width: 140, height: 12)
+                ForEach(0..<lines, id: \.self) { line in
+                    RoundedRectangle(cornerRadius: 4).fill(.quaternary)
+                        .frame(height: 12)
+                        .frame(maxWidth: line == lines - 1 ? 180 : .infinity, alignment: .leading)
+                }
+                if media {
+                    RoundedRectangle(cornerRadius: 10).fill(.quaternary)
+                        .aspectRatio(seed % 2 == 0 ? 1.6 : 1.2, contentMode: .fit)
+                        .padding(.top, 4)
+                }
+                RoundedRectangle(cornerRadius: 4).fill(.quaternary).frame(height: 10).padding(.top, 4)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .opacity(dim ? 0.55 : 1)
+        .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true).delay(Double(seed % 3) * 0.15),
+                   value: dim)
+        .onAppear { dim = true }
+        .accessibilityLabel("正在加载")
+    }
+}
+
+// MARK: Images
+
+/// Loads an image only when its card is on screen (the columns are lazy), decodes it off the main thread at the
+/// size it is shown, and keeps it in memory so scrolling back does not fetch or decode it again.
+struct CachedImage<Content: View, Placeholder: View>: View {
+    let url: URL?
+    let content: (Image) -> Content
+    let placeholder: () -> Placeholder
+    @State private var image: NSImage?
+
+    init(url: URL?, @ViewBuilder content: @escaping (Image) -> Content,
+         @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.url = url
+        self.content = content
+        self.placeholder = placeholder
+        _image = State(initialValue: url.flatMap { ImagePipeline.shared.cached($0) })
+    }
+
+    var body: some View {
+        Group {
+            if let image {
+                content(Image(nsImage: image))
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if let cached = ImagePipeline.shared.cached(url) { image = cached; return }
+            let loaded = await ImagePipeline.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+        }
+    }
+}
+
+@MainActor
+final class ImagePipeline {
+    static let shared = ImagePipeline()
+    /// Wide enough for a 560pt column on a Retina screen.
+    nonisolated private static let maxPixel: CGFloat = 1200
+    private let cache = NSCache<NSURL, NSImage>()
+    private var loading: [URL: Task<NSImage?, Never>] = [:]
+
+    private init() {
+        cache.totalCostLimit = 256 * 1024 * 1024
+    }
+
+    func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+
+    func image(for url: URL) async -> NSImage? {
+        if let image = cached(url) { return image }
+        // Two cards showing the same picture (an avatar) share one download.
+        let task = loading[url] ?? Task.detached(priority: .userInitiated) {
+            guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+            return Self.decode(data)
+        }
+        loading[url] = task
+        let image = await task.value
+        loading[url] = nil
+        if let image {
+            let pixels = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh } ?? 0
+            cache.setObject(image, forKey: url as NSURL, cost: pixels * 4)
+        }
+        return image
+    }
+
+    nonisolated private static func decode(_ data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
     }
 }
