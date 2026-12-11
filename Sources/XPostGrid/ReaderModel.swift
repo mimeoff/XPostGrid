@@ -48,6 +48,17 @@ enum Destination: String, CaseIterable, Identifiable {
 
 enum Theme: String {
     case light, dark
+    /// Follows the system appearance, including its automatic light/dark schedule.
+    case system
+
+    /// nil lets the app, and with it the web pages' prefers-color-scheme, follow the system.
+    var appearance: NSAppearance? {
+        switch self {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        case .system: nil
+        }
+    }
 }
 
 struct Topic: Identifiable, Equatable {

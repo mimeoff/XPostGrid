@@ -30,15 +30,16 @@
         --reader-accent: #36d6e8;
     }
 
-    #x-reader-panel[data-source-theme="light"] .x-reader-card > .x-reader-card-content,
-    #x-reader-panel[data-source-theme="light"] .x-reader-card > .x-reader-card-content :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
+    /* Each copy records X's theme when it was made, so cards copied before a theme switch still adapt. */
+    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"],
+    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
         filter: invert(1) hue-rotate(180deg);
     }
 }
 
 @media (prefers-color-scheme: light) {
-    #x-reader-panel[data-source-theme="dark"] .x-reader-card > .x-reader-card-content,
-    #x-reader-panel[data-source-theme="dark"] .x-reader-card > .x-reader-card-content :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
+    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"],
+    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
         filter: invert(1) hue-rotate(180deg);
     }
 }

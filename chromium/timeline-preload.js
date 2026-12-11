@@ -207,7 +207,10 @@ function startReader() {
             label: topicLabel(tab).slice(0, 120),
             selected: tab.getAttribute('aria-selected') === 'true'
         })));
-        panel.dataset.sourceTheme = pageTheme();
+        // After X switches theme, recopy every post still on X's page so cards drop the inverted fallback.
+        const sourceTheme = pageTheme();
+        const themeChanged = panel.dataset.sourceTheme !== sourceTheme;
+        panel.dataset.sourceTheme = sourceTheme;
         const nextKey = location.pathname + ':' + topicKey(activeTab);
         if (nextKey !== timelineKey) {
             timelineKey = nextKey;
@@ -228,6 +231,7 @@ function startReader() {
             // The previous post in X's order, so a reply drawn as connected to it joins the same card.
             let previous;
             for (const node of activePanel.querySelectorAll(selector)) {
+                if (themeChanged) dirtyCards.add(node);
                 const notification = node.matches('[data-testid="notification"]');
                 if (!notification && notifications && node.closest('[data-testid="notification"]')) continue;
                 const key = notification ? notificationKey(node) : postPath(node);
@@ -855,8 +859,9 @@ function pumpTranslations() {
 function copyCardContent(source) {
     const copy = source.cloneNode(true);
     copy.classList.add('x-reader-card-content');
-    // Keep the original inherited text color before adapting it to the reader theme.
+    // Keep the original inherited text color, and the theme it belongs to, before adapting it to the reader theme.
     copy.style.color = getComputedStyle(source).color;
+    copy.dataset.sourceTheme = pageTheme();
     copy.tabIndex = -1;
     for (const element of copy.querySelectorAll('a, button, input, [tabindex], [contenteditable]')) {
         element.tabIndex = -1;

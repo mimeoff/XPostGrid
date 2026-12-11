@@ -4,14 +4,14 @@ import SwiftUI
 @main
 struct XPostGridApp: App {
     @StateObject private var model = ReaderModel()
-    @AppStorage("theme") private var theme: Theme = .dark
+    @AppStorage("theme") private var theme: Theme = .system
 
     var body: some Scene {
         Window("XPostGrid", id: "main") {
             ContentView(model: model, theme: $theme)
                 .frame(minWidth: 770, minHeight: 500)
                 .onChange(of: theme, initial: true) { _, theme in
-                    NSApp.appearance = NSAppearance(named: theme == .dark ? .darkAqua : .aqua)
+                    NSApp.appearance = theme.appearance
                 }
         }
         .defaultSize(width: 1440, height: 790)
@@ -22,6 +22,14 @@ struct XPostGridApp: App {
                     withAnimation(.smooth) { model.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
+            }
+            CommandMenu("外观") {
+                Picker("外观", selection: $theme) {
+                    Text("亮色").tag(Theme.light)
+                    Text("暗色").tag(Theme.dark)
+                    Text("自动（跟随系统）").tag(Theme.system)
+                }
+                .pickerStyle(.inline)
             }
             CommandGroup(after: .toolbar) {
                 Button("刷新", action: model.reload)
