@@ -4,6 +4,13 @@
 
 一个 macOS 上的 X（Twitter）阅读器：把时间线排成多列瀑布流卡片，一屏能看到更多帖子。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/timeline-dark.jpg">
+  <img src="docs/screenshots/timeline-light.jpg" alt="XPostGrid 把 X 时间线显示成四列液态玻璃卡片">
+</picture>
+
+<sub>截图中的名字、@账号、头像、链接和图片已做模糊处理。</sub>
+
 XPostGrid 不使用 X 的 API，而是在应用里打开 X 网页、登录你自己的账号，再把时间线上的帖子读出来，重新绘制成卡片。点赞、转发、回复、菜单等操作仍然交给 X 网页本身完成。
 
 > 本项目是个人开发的非官方客户端，与 X Corp. 没有任何关联。X 网页结构变化时，部分功能可能需要随之调整。

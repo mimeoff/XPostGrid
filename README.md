@@ -4,6 +4,13 @@
 
 An X (Twitter) reader for macOS that lays your timeline out as a multi-column masonry grid of cards, so you see far more posts at once.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/timeline-dark.jpg">
+  <img src="docs/screenshots/timeline-light.jpg" alt="XPostGrid showing an X timeline as a four-column grid of Liquid Glass cards">
+</picture>
+
+<sub>Names, handles, avatars, links and images in this screenshot are blurred.</sub>
+
 XPostGrid does not use the X API. It opens the X website inside the app, where you sign in with your own account, reads the posts on your timeline and draws them again as cards. Likes, reposts, replies and menus are still carried out by the X website itself.
 
 > XPostGrid is an unofficial client built by an individual and is not affiliated with X Corp. When X changes its website, some features may need updating to match.
