@@ -43,24 +43,18 @@
     }
 }
 
+/* Cards are at least as wide as X's phone layout (~380px); columns are added one at a time as the window widens,
+   e.g. 1 column below ~800px, 2 below ~1200px, 3 below ~1600px, 4 at a full-screen 1920px window. */
 #x-reader-panel .x-reader-grid {
     display: grid;
-    max-width: 1680px;
     margin: 0 auto;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --x-reader-card-min: 380px;
+    grid-template-columns: repeat(auto-fill, minmax(min(var(--x-reader-card-min), 100%), 1fr));
     --x-reader-row: 4px;
     --x-reader-gap: 14px;
     grid-auto-rows: var(--x-reader-row);
     grid-auto-flow: row dense;
     column-gap: var(--x-reader-gap);
-}
-
-@media (min-width: 880px) {
-    #x-reader-panel .x-reader-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-
-@media (min-width: 1200px) {
-    #x-reader-panel .x-reader-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 #x-reader-panel .x-reader-card {

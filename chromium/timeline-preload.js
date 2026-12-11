@@ -599,7 +599,9 @@ function displayPost(card, article) {
 // Foreign-language post text is replaced in the card copy with a Google translation; X's page is untouched.
 const translationCache = new Map();
 const translationQueue = [];
+const translationAttempts = new Map();
 let activeTranslations = 0;
+let translationPausedUntil = 0;
 
 function needsTranslation(element) {
     const lang = (element.getAttribute('lang') || '').toLowerCase();
@@ -631,10 +633,17 @@ function translateCard(card) {
 }
 
 function pumpTranslations() {
+    const wait = translationPausedUntil - Date.now();
+    if (wait > 0) {
+        setTimeout(pumpTranslations, wait);
+        return;
+    }
     while (activeTranslations < 2 && translationQueue.length) {
-        const { original, card } = translationQueue.shift();
+        const item = translationQueue.shift();
+        const { original, card } = item;
         activeTranslations++;
         ipcRenderer.invoke('reader:translate', original).then(translation => {
+            translationAttempts.delete(original);
             if (typeof translation !== 'string' || !translation.trim()) {
                 translationCache.set(original, false);
                 return;
@@ -645,7 +654,14 @@ function pumpTranslations() {
             for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
                 if (element.textContent === original && needsTranslation(element)) showTranslation(element, translation);
             }
-        }).catch(() => translationCache.delete(original)).finally(() => {
+        }).catch(() => {
+            // Failed (e.g. rate limited): back off, then retry this text a few times before giving up.
+            const attempts = (translationAttempts.get(original) || 0) + 1;
+            translationAttempts.set(original, attempts);
+            translationPausedUntil = Math.max(translationPausedUntil, Date.now() + 15000 * attempts);
+            if (attempts < 4) translationQueue.push(item);
+            else translationCache.set(original, false);
+        }).finally(() => {
             activeTranslations--;
             pumpTranslations();
         });

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme, net } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme } = require('electron');
 const { join } = require('node:path');
 const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 
@@ -7,19 +7,21 @@ const login = 'https://x.com/i/flow/login';
 const partition = 'persist:x-reader-chromium';
 const headerHeight = 58;
 
-// Google's web translation endpoint; returns null for text that is already Chinese or on failure.
+// Google's web translation endpoint. Returns '' for text that is already Chinese and throws on failure.
+// Node's fetch is used on purpose: Google answers Chromium's network stack (net.fetch) with 429.
 async function translateToChinese(text) {
-    const response = await net.fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t', {
+    const response = await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
         body: new URLSearchParams({ q: text }).toString(),
         signal: AbortSignal.timeout(10000)
     });
-    if (!response.ok) return null;
+    if (!response.ok) throw new Error('Google Translate HTTP ' + response.status);
     const data = await response.json();
-    if (typeof data?.[2] === 'string' && data[2].toLowerCase().startsWith('zh')) return null;
-    const translation = Array.isArray(data?.[0]) ? data[0].map(part => part?.[0] ?? '').join('') : '';
-    return translation.trim() ? translation : null;
+    if (typeof data?.[2] === 'string' && data[2].toLowerCase().startsWith('zh')) return '';
+    if (!Array.isArray(data?.[0])) throw new Error('Unexpected Google Translate response');
+    const translation = data[0].map(part => part?.[0] ?? '').join('');
+    return translation.trim() ? translation : '';
 }
 const destinations = new Map([
     ['home', home],
@@ -143,12 +145,8 @@ function createWindow() {
     const validFeed = event => event.sender === contents && event.senderFrame === contents.mainFrame &&
         isXPage(event.senderFrame?.url);
     contents.ipc.handle('reader:translate', async (event, text) => {
-        if (!validFeed(event) || typeof text !== 'string' || !text.trim() || text.length > 5000) return null;
-        try {
-            return await translateToChinese(text);
-        } catch {
-            return null;
-        }
+        if (!validFeed(event) || typeof text !== 'string' || !text.trim() || text.length > 5000) return '';
+        return translateToChinese(text);
     });
     contents.ipc.handle('reader:open-studio', (event, href) => {
         if (!validFeed(event)) return true;
