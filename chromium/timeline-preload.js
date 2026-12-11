@@ -155,6 +155,16 @@ function startReader() {
         const timeline = notifications || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
+        // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
+        // which stay in place so the reader returns to the same spot after it closes.
+        const composer = enabled && timelineKey && cards.size > 0 && /^\/compose\//.test(location.pathname) &&
+            dialogs.some(node => node.querySelector('[data-testid^="tweetTextarea_"]'));
+        document.documentElement.classList.toggle('x-reader-composer-open', Boolean(composer));
+        if (composer) {
+            finishLoading();
+            panel.hidden = false;
+            return;
+        }
         const studio = enabled ? studioTools([...dialogs, ...(timeline ? [] : [primary, document.querySelector('main'), document.body])]) : [];
         const nextStudioRows = new Set(studio.map(item => item.row).filter(Boolean));
         for (const row of studioRows) {
@@ -510,7 +520,8 @@ function makeCard(article, path, sourceArticle) {
 
         const original = actionControls(source)[action];
         if (!original) return openPost();
-        if (['reply', 'repost', 'share'].includes(action)) {
+        // Reply opens a centred dialog, so only menus anchored to the original button need it on screen.
+        if (['repost', 'share'].includes(action)) {
             const bounds = original.getBoundingClientRect();
             if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
                 original.scrollIntoView({ block: 'center', behavior: 'instant' });

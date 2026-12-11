@@ -124,3 +124,14 @@
     font-size: 12px;
     opacity: .6;
 }
+
+/* While a reply/post composer is open its dialog appears above the cards. X's #layers lives inside a wrapper
+   with its own stacking context, so that wrapper is raised and the native timeline it holds is hidden. */
+html.x-reader-composer-open #react-root > div {
+    z-index: 11 !important;
+}
+
+html.x-reader-composer-open #react-root :is(main[role="main"], header[role="banner"]),
+html.x-reader-composer-open #layers :is([data-testid="GrokDrawer"], [data-testid="chat-drawer-root"]) {
+    visibility: hidden !important;
+}
