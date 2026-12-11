@@ -17,15 +17,17 @@ struct TopicBar: View {
                 arrow("chevron.left", enabled: canScrollBack) { scroll(by: -1) }
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 4) {
-                    HStack(spacing: 4) {
+                // Glass within the container's spacing melts together and takes on its neighbour's tint (the blue of
+                // the selected topic bled into the buttons beside it), so the buttons sit further apart than that.
+                GlassEffectContainer(spacing: 0) {
+                    HStack(spacing: 10) {
                         ForEach(model.topics) { topic in
                             TopicButton(topic: topic) { model.selectTopic(topic.id) }
                                 .id(topic.id)
                         }
                     }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
                 }
                 // When every topic fits, the row sits in the middle of the bar instead of at its leading edge.
                 .frame(minWidth: viewport, alignment: .center)
