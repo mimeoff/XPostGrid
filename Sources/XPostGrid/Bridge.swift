@@ -1,7 +1,7 @@
 import Foundation
 import WebKit
 
-/// The page scripts run in their own content world, like Electron's isolated preload.
+/// The page scripts run in their own content world, apart from X's own scripts.
 let readerWorld = WKContentWorld.world(name: "XPostGrid")
 
 let safariUserAgent =
@@ -26,7 +26,7 @@ func jsStringLiteral(_ text: String) -> String {
     return String(data: data, encoding: .utf8) ?? "\"\""
 }
 
-/// Gives timeline-preload.js the ipcRenderer-shaped API it uses under Electron.
+/// Gives timeline.js its messaging API: send and invoke go to the app, on receives what the app sends.
 let bridgeScript = """
 (() => {
     const listeners = new Map();

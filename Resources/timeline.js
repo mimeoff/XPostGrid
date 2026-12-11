@@ -1,6 +1,6 @@
-// Runs in Electron (preload with ipcRenderer) and in the native SwiftUI app (WKWebView content world,
-// where the app injects globalThis.readerBridge with the same send/invoke/on methods first).
-const ipcRenderer = globalThis.readerBridge ?? require('electron').ipcRenderer;
+// Runs inside X's page in the app's WKWebView content world. The app injects globalThis.readerBridge first:
+// send/invoke/on for messages between this script and the app.
+const bridge = globalThis.readerBridge;
 
 const xOrigins = ['https://x.com', 'https://www.x.com'];
 if (xOrigins.includes(location.origin) && window === window.top) {
@@ -60,7 +60,7 @@ function startReader() {
         const snapshot = JSON.stringify(items);
         if (snapshot === lastTopics) return;
         lastTopics = snapshot;
-        ipcRenderer.send('reader:topics', items);
+        bridge.send('reader:topics', items);
     }
 
     function nativeDropdowns() {
@@ -72,14 +72,14 @@ function startReader() {
         const snapshot = JSON.stringify(labels);
         if (snapshot === lastMore) return;
         lastMore = snapshot;
-        ipcRenderer.send('reader:more-items', labels);
+        bridge.send('reader:more-items', labels);
     }
 
     function openMore(label) {
         if (moreRequest || sidebarMenu) return;
         const trigger = document.querySelector('[data-testid="AppTabBar_More_Menu"], [data-testid="AppTabBar_More_Menu_Button"]');
         if (!trigger) {
-            if (label) ipcRenderer.send('reader:native-nav-unavailable');
+            if (label) bridge.send('reader:native-nav-unavailable');
             return;
         }
 
@@ -93,7 +93,7 @@ function startReader() {
         setTimeout(() => {
             if (moreRequest !== request) return;
             moreRequest = undefined;
-            if (label) ipcRenderer.send('reader:native-nav-unavailable');
+            if (label) bridge.send('reader:native-nav-unavailable');
         }, label ? 900 : 6000);
     }
 
@@ -140,7 +140,7 @@ function startReader() {
             if (selection) {
                 if (studioTitle.test(selection.label)) {
                     const link = selection.control.closest('a[href]') || selection.control.querySelector('a[href]');
-                    ipcRenderer.invoke('reader:open-studio', link?.href).then(opened => {
+                    bridge.invoke('reader:open-studio', link?.href).then(opened => {
                         if (!opened && selection.control.isConnected) selection.control.click();
                     }).catch(() => {
                         if (selection.control.isConnected) selection.control.click();
@@ -152,7 +152,7 @@ function startReader() {
                 sidebarMenu = menu;
                 menu.setAttribute('data-x-reader-sidebar-menu', '');
                 dismissMore(menu, request.trigger);
-                if (request.label) ipcRenderer.send('reader:native-nav-unavailable');
+                if (request.label) bridge.send('reader:native-nav-unavailable');
             }
             return;
         }
@@ -359,7 +359,7 @@ function startReader() {
         const payload = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '', posts });
         if (payload === lastPayload) return;
         lastPayload = payload;
-        ipcRenderer.send('reader:posts', payload);
+        bridge.send('reader:posts', payload);
     }
 
     function setNativeMode(on) {
@@ -379,14 +379,14 @@ function startReader() {
         }
         publishNativeSoon();
     });
-    ipcRenderer.invoke('reader:native-mode').then(setNativeMode, () => {});
-    ipcRenderer.on('reader:native-mode', (_event, on) => setNativeMode(on));
-    ipcRenderer.on('reader:native-scroll', (_event, near) => {
+    bridge.invoke('reader:native-mode').then(setNativeMode, () => {});
+    bridge.on('reader:native-mode', (_event, on) => setNativeMode(on));
+    bridge.on('reader:native-scroll', (_event, near) => {
         nativeBottom = Boolean(near);
         if (nativeBottom) loadWhenNearBottom();
         else if (loading) finishLoading();
     });
-    ipcRenderer.on('reader:native-action', (_event, path, action, x, y, width, height) => {
+    bridge.on('reader:native-action', (_event, path, action, x, y, width, height) => {
         const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
             .find(element => element.dataset.xReaderPath === path);
         if (!copy) return;
@@ -459,7 +459,7 @@ function startReader() {
         if (event.deltaY > 0) loadWhenNearBottom();
     }, { passive: true });
 
-    ipcRenderer.on('reader:topic-select', (_event, id) => {
+    bridge.on('reader:topic-select', (_event, id) => {
         const control = toolbarControls.get(id);
         if (!control?.isConnected || control.getAttribute('aria-selected') === 'true') return;
         if (!id.startsWith('studio:')) {
@@ -475,7 +475,7 @@ function startReader() {
             const x = Math.floor((Math.max(0, bounds.left) + Math.min(innerWidth, bounds.right)) / 2);
             const y = Math.floor((Math.max(0, bounds.top) + Math.min(innerHeight, bounds.bottom)) / 2);
             if (control.contains(document.elementFromPoint(x, y))) {
-                ipcRenderer.send('reader:studio-target', id, x, y);
+                bridge.send('reader:studio-target', id, x, y);
             } else {
                 control.click();
             }
@@ -485,19 +485,19 @@ function startReader() {
             }, 250);
         });
     });
-    ipcRenderer.on('reader:native-nav', () => {
+    bridge.on('reader:native-nav', () => {
         const control = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
         if (control) control.click();
-        else ipcRenderer.send('reader:native-nav-unavailable');
+        else bridge.send('reader:native-nav-unavailable');
     });
-    ipcRenderer.on('reader:more-select', (_event, label) => openMore(label));
-    ipcRenderer.on('reader:translation-ready', () => retryTranslations(grid));
+    bridge.on('reader:more-select', (_event, label) => openMore(label));
+    bridge.on('reader:translation-ready', () => retryTranslations(grid));
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     scheme.addEventListener('change', scheduleSync);
     new MutationObserver(scheduleSync).observe(document.documentElement, {
         attributes: true, attributeFilter: ['style', 'class']
     });
-    ipcRenderer.on('reader:toggle-layout', () => {
+    bridge.on('reader:toggle-layout', () => {
         enabled = !enabled;
         sync();
     });
@@ -525,7 +525,7 @@ function startReader() {
         const hasPageContent = document.querySelector('main, input, [role="dialog"]');
         const logoOnly = document.querySelector('svg') && document.body.innerText.trim().length < 12;
         if (!hasPageContent && (root?.childElementCount === 0 || logoOnly)) {
-            ipcRenderer.send('reader:startup-stall');
+            bridge.send('reader:startup-stall');
         }
     }, 12000);
 }
@@ -883,7 +883,7 @@ function makeCard(entry) {
         }) || entry.members[0];
         if (!member) return;
         const path = member.path;
-        const openPost = () => ipcRenderer.send('reader:open-post', path);
+        const openPost = () => bridge.send('reader:open-post', path);
         const control = event.target.closest('[data-x-reader-action]');
         const anchor = nativeAnchor || control;
         const action = control?.dataset.xReaderAction;
@@ -921,7 +921,7 @@ function makeCard(entry) {
     card.addEventListener('keydown', event => {
         if (event.target === card && event.key === 'Enter' && entry.members[0]) {
             event.preventDefault();
-            ipcRenderer.send('reader:open-post', entry.members[0].path);
+            bridge.send('reader:open-post', entry.members[0].path);
         }
     });
     return card;
@@ -961,9 +961,9 @@ function makeNotificationCard(node, key, sourceNotification, showOriginal) {
         if (!destination) return showOriginal();
         const url = new URL(destination);
         if (/^\/[A-Za-z0-9_]+\/status\/\d+\/?$/.test(url.pathname)) {
-            ipcRenderer.send('reader:open-post', url.pathname.replace(/\/$/, ''));
+            bridge.send('reader:open-post', url.pathname.replace(/\/$/, ''));
         } else {
-            ipcRenderer.send('reader:open-notification', url.pathname + url.search + url.hash);
+            bridge.send('reader:open-notification', url.pathname + url.search + url.hash);
         }
     }
     card.addEventListener('click', openNotification);
@@ -1105,7 +1105,7 @@ function pumpTranslations() {
         }
         const { original, lang, card } = item;
         activeTranslations++;
-        ipcRenderer.invoke('reader:translate', original, lang).then(value => {
+        bridge.invoke('reader:translate', original, lang).then(value => {
             translationAttempts.delete(original);
             // Electron answers with a string (Google); the native app with { text, provider }.
             const result = typeof value === 'string' ? { text: value, provider: 'Google' } : value;

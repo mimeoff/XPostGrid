@@ -19,8 +19,8 @@ swiftc -parse-as-library -O \
     Sources/XPostGrid/*.swift \
     -o "$app/Contents/MacOS/XPostGrid"
 
-# The page script and styles are shared with the Electron version.
-cp chromium/timeline-preload.js chromium/timeline.css chromium/embedded-content.css "$app/Contents/Resources/"
+# The script and styles injected into X's page.
+cp Resources/timeline.js Resources/timeline.css Resources/embedded-content.css "$app/Contents/Resources/"
 
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

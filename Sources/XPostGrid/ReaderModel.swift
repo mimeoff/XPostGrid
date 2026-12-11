@@ -142,7 +142,7 @@ final class ReaderModel: NSObject, ObservableObject {
             "\n@scope (.x-reader-analytics-page) {\n\(resourceText("embedded-content", "css"))}\n"
         controller.addUserScript(WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
-        controller.addUserScript(WKUserScript(source: resourceText("timeline-preload", "js"), injectionTime: .atDocumentStart,
+        controller.addUserScript(WKUserScript(source: resourceText("timeline", "js"), injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: styleScript(timelineCSS, id: "x-reader-style"), injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: readerWorld))
