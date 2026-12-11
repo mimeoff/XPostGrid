@@ -720,7 +720,18 @@ const translationCache = new Map(); // original text -> { text, provider } | nul
 const translationQueue = [];
 const translationAttempts = new Map();
 const showingOriginal = new Set(); // original texts the reader switched back to
-const translatedElements = new WeakMap(); // post text element -> { original, nodes, result }
+const translatedElements = new WeakMap(); // post text element -> { original, nodes, result, language }
+const languageNames = new Intl.DisplayNames(['zh-Hans'], { type: 'language' });
+
+// X's language tag as a Chinese name, e.g. "en" -> "英语"; "in" and "iw" are X's legacy tags.
+function languageName(tag) {
+    const code = ({ in: 'id', iw: 'he' })[tag?.toLowerCase()] || tag;
+    try {
+        return code ? languageNames.of(code) : '';
+    } catch {
+        return '';
+    }
+}
 let activeTranslations = 0;
 // Back-off per language, so one language failing (e.g. Google rate limiting) does not hold up the others.
 const translationPausedUntil = new Map();
@@ -738,7 +749,8 @@ function needsTranslation(element) {
 function showTranslation(element, original, result) {
     if (translatedElements.has(element)) return;
     // Keep the original nodes so links, mentions and emoji come back when switching to the original.
-    translatedElements.set(element, { original, result, nodes: [...element.childNodes].map(node => node.cloneNode(true)) });
+    translatedElements.set(element, { original, result, language: languageName(element.getAttribute('lang')),
+        nodes: [...element.childNodes].map(node => node.cloneNode(true)) });
     const note = document.createElement('div');
     note.className = 'x-reader-translated';
     note.setAttribute('role', 'button');
@@ -753,7 +765,8 @@ function renderTranslation(element) {
     const showOriginal = showingOriginal.has(state.original);
     if (showOriginal) element.replaceChildren(...state.nodes.map(node => node.cloneNode(true)));
     else element.textContent = state.result.text;
-    note.textContent = showOriginal ? `显示译文 · 由 ${state.result.provider} 翻译` : `由 ${state.result.provider} 翻译 · 显示原文`;
+    const source = `由 ${state.result.provider} 翻译${state.language ? `（${state.language}）` : ''}`;
+    note.textContent = showOriginal ? `显示译文 · ${source}` : `${source} · 显示原文`;
     note.title = showOriginal ? '显示中文译文' : '显示原文';
 }
 

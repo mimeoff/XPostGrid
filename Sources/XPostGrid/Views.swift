@@ -171,80 +171,141 @@ struct TopicButton: View {
     }
 }
 
-/// The original post, opened from a card, in a sheet over the timeline.
+/// The original post, opened from a card, in a sheet over the timeline. One Liquid Glass header replaces both the
+/// old title row and X's own "← 帖子" bar: back (or close when there is nothing to go back to), the page title,
+/// open in browser, and close.
 struct PostSheet: View {
     let request: PostRequest
     let onFailure: () -> Void
     let close: () -> Void
-    @State private var webView: WKWebView?
+    @StateObject private var page = PostPage()
     @State private var keyMonitor: Any?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("X 原帖").font(.headline)
-                Spacer()
-                Button("关闭", action: close)
-                    .buttonStyle(.glass)
-                    .keyboardShortcut(.cancelAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            if let webView {
-                WebView(webView: webView)
-            } else {
-                Spacer()
-            }
-        }
-        .frame(minWidth: 560, idealWidth: 920, minHeight: 480, idealHeight: 820)
-        .onAppear {
-            webView = PostWebView.make(url: request.url, onFailure: onFailure)
-            // Escape closes the sheet even while the web page has keyboard focus.
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                if event.keyCode == 53 {
-                    close()
-                    return nil
+        WebView(webView: page.webView)
+            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .frame(minWidth: 680, idealWidth: 680, minHeight: 480, idealHeight: 820)
+            .onAppear {
+                page.load(request.url, onFailure: onFailure)
+                // Escape closes the sheet even while the web page has keyboard focus.
+                keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if event.keyCode == 53 {
+                        close()
+                        return nil
+                    }
+                    return event
                 }
-                return event
             }
-        }
-        .onDisappear {
-            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-            keyMonitor = nil
+            .onDisappear {
+                if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+                keyMonitor = nil
+            }
+    }
+
+    private var header: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    if page.canGoBack { page.webView.goBack() } else { close() }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .help(page.canGoBack ? "返回" : "关闭")
+
+                Text(page.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.smooth(duration: 0.2), value: page.title)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    if let url = page.webView.url { NSWorkspace.shared.open(url) }
+                } label: {
+                    Image(systemName: "safari")
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .help("在浏览器中打开")
+
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+                .help("关闭（Esc）")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
     }
 }
 
+/// The web view in the post sheet, with what the header needs to know about it.
 @MainActor
-enum PostWebView {
-    private static var delegates: [ObjectIdentifier: PostNavigationDelegate] = [:]
+final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
+    @Published private(set) var canGoBack = false
+    @Published private(set) var title = "帖子"
+    let webView: WKWebView
+    private var onFailure: () -> Void = {}
+    private var observations: [NSKeyValueObservation] = []
 
-    static func make(url: URL, onFailure: @escaping () -> Void) -> WKWebView {
+    /// X's own top bar ("← 帖子") is hidden because the sheet header replaces it.
+    private static let css = resourceText("embedded-content", "css") + """
+
+    [data-testid="primaryColumn"] div[aria-label] > div:first-child:has([data-testid="app-bar-back"]):not(:has(article)) {
+        display: none !important;
+    }
+    """
+
+    override init() {
         let controller = WKUserContentController()
-        controller.addUserScript(WKUserScript(source: styleScript(resourceText("embedded-content", "css"), id: "x-reader-embedded"),
+        controller.addUserScript(WKUserScript(source: styleScript(Self.css, id: "x-reader-embedded"),
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: readerWorld))
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController = controller
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = WKWebView(frame: .zero, configuration: configuration)
         webView.customUserAgent = safariUserAgent
-        let delegate = PostNavigationDelegate(onFailure: onFailure)
-        delegates = delegates.filter { $0.value.webView != nil }
-        delegate.webView = webView
-        delegates[ObjectIdentifier(webView)] = delegate
-        webView.navigationDelegate = delegate
-        webView.load(URLRequest(url: url))
-        return webView
+        super.init()
+        webView.navigationDelegate = self
+        observations = [
+            webView.observe(\.canGoBack) { [weak self] webView, _ in
+                MainActor.assumeIsolated { self?.canGoBack = webView.canGoBack }
+            },
+            webView.observe(\.url) { [weak self] webView, _ in
+                MainActor.assumeIsolated { self?.title = Self.title(for: webView.url) }
+            }
+        ]
     }
-}
 
-@MainActor
-final class PostNavigationDelegate: NSObject, WKNavigationDelegate {
-    weak var webView: WKWebView?
-    let onFailure: () -> Void
-
-    init(onFailure: @escaping () -> Void) {
+    func load(_ url: URL, onFailure: @escaping () -> Void) {
         self.onFailure = onFailure
+        guard webView.url == nil else { return }
+        webView.load(URLRequest(url: url))
+    }
+
+    /// A short title from the URL: a post, a profile (@name), or X.
+    private static func title(for url: URL?) -> String {
+        let parts = url?.pathComponents.filter { $0 != "/" } ?? []
+        if parts.count >= 3, parts[1] == "status" { return parts.count > 3 ? "帖子详情" : "帖子" }
+        if parts.count == 1, !["home", "explore", "notifications", "messages", "search"].contains(parts[0]) {
+            return "@" + parts[0]
+        }
+        if parts.first == "search" { return "搜索" }
+        return "X"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
