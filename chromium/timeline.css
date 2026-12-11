@@ -14,7 +14,19 @@
     --reader-border: #dce3e9;
     --reader-text: #18242d;
     --reader-accent: #006f80;
-    background: var(--reader-bg);
+    /* Liquid Glass look: translucent cards with a bright rim over a softly tinted backdrop. */
+    --glass-fill: rgba(255, 255, 255, .62);
+    --glass-fill-hover: rgba(255, 255, 255, .78);
+    --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .98), rgba(255, 255, 255, .45) 30%,
+        rgba(200, 212, 228, .35) 62%, rgba(255, 255, 255, .85));
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -1px 0 rgba(255, 255, 255, .35);
+    --glass-shadow: 0 1px 2px rgba(16, 36, 70, .06), 0 10px 28px -6px rgba(16, 36, 70, .14);
+    --glass-backdrop:
+        radial-gradient(60% 50% at 8% 0%, rgba(120, 170, 255, .30), transparent 70%),
+        radial-gradient(50% 45% at 100% 20%, rgba(255, 168, 214, .22), transparent 70%),
+        radial-gradient(55% 50% at 50% 100%, rgba(120, 228, 214, .22), transparent 70%),
+        #eef2f7;
+    background: var(--glass-backdrop);
     color: var(--reader-text);
     font: 15px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
 }
@@ -28,6 +40,17 @@
         --reader-border: #2a3742;
         --reader-text: #edf2f6;
         --reader-accent: #36d6e8;
+        --glass-fill: rgba(30, 37, 48, .58);
+        --glass-fill-hover: rgba(38, 46, 60, .7);
+        --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .08) 32%,
+            rgba(255, 255, 255, .03) 64%, rgba(255, 255, 255, .2));
+        --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(255, 255, 255, .04);
+        --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -8px rgba(0, 0, 0, .55);
+        --glass-backdrop:
+            radial-gradient(60% 50% at 8% 0%, rgba(64, 112, 255, .22), transparent 70%),
+            radial-gradient(50% 45% at 100% 20%, rgba(176, 84, 255, .14), transparent 70%),
+            radial-gradient(55% 50% at 50% 100%, rgba(32, 196, 196, .12), transparent 70%),
+            #0a0f15;
     }
 
     /* Each copy records X's theme when it was made, so cards copied before a theme switch still adapt. */
@@ -61,15 +84,33 @@
 #x-reader-panel .x-reader-card {
     color: inherit;
     font: inherit;
-    background: var(--reader-card);
-    border: 1px solid var(--reader-border);
-    border-radius: 14px;
+    /* The rim is a gradient border: the fill is painted inside the padding box, the rim on the border box. */
+    border: 1px solid transparent;
+    background:
+        linear-gradient(var(--glass-fill), var(--glass-fill)) padding-box,
+        var(--glass-rim) border-box;
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+    border-radius: 20px;
     cursor: pointer;
+    transition: background .2s ease, box-shadow .2s ease, translate .2s ease;
 }
 
-#x-reader-panel .x-reader-card:hover,
+#x-reader-panel .x-reader-card:hover {
+    background:
+        linear-gradient(var(--glass-fill-hover), var(--glass-fill-hover)) padding-box,
+        var(--glass-rim) border-box;
+    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 1px color-mix(in srgb, var(--reader-accent) 35%, transparent);
+    translate: 0 -1px;
+}
+
 #x-reader-panel .x-reader-card:focus-visible {
-    border-color: var(--reader-accent);
+    outline: none;
+    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 2px var(--reader-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #x-reader-panel .x-reader-card { transition: none; }
+    #x-reader-panel .x-reader-card:hover { translate: none; }
 }
 
 #x-reader-panel .x-reader-card {
@@ -158,4 +199,10 @@ html.x-reader-composer-open #layers [role="dialog"][aria-modal="true"] {
 html.x-reader-composer-open #react-root :is(main[role="main"], header[role="banner"]),
 html.x-reader-composer-open #layers :is([data-testid="GrokDrawer"], [data-testid="chat-drawer-root"]) {
     visibility: hidden !important;
+}
+
+/* Native cards draw the timeline; the web cards stay laid out (for positions, text and actions) but unseen. */
+html.x-reader-native #x-reader-panel .x-reader-grid {
+    /* Not visibility: hidden, which would also empty innerText. */
+    opacity: 0;
 }

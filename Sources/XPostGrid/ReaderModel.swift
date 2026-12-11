@@ -87,8 +87,17 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published var sidebarVisible: Bool {
         didSet { UserDefaults.standard.set(sidebarVisible, forKey: "sidebarVisible") }
     }
+    /// Native SwiftUI cards in Liquid Glass instead of the web cards.
+    @Published var nativeCards: Bool {
+        didSet {
+            UserDefaults.standard.set(nativeCards, forKey: "nativeCards")
+            send("reader:native-mode", [nativeCards])
+        }
+    }
+    /// What the page script last sent for the native cards.
+    @Published private(set) var feed = Feed()
 
-    let feed: WKWebView
+    let webView: WKWebView
     private let translator = PostTranslator()
     private let handler = ScriptHandler()
     private var urlObservation: NSKeyValueObservation?
@@ -104,6 +113,7 @@ final class ReaderModel: NSObject, ObservableObject {
 
     override init() {
         sidebarVisible = UserDefaults.standard.object(forKey: "sidebarVisible") as? Bool ?? true
+        nativeCards = UserDefaults.standard.object(forKey: "nativeCards") as? Bool ?? true
 
         let controller = WKUserContentController()
         let timelineCSS = resourceText("timeline", "css") +
@@ -120,10 +130,10 @@ final class ReaderModel: NSObject, ObservableObject {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController = controller
-        feed = WKWebView(frame: .zero, configuration: configuration)
-        feed.customUserAgent = safariUserAgent
-        feed.allowsBackForwardNavigationGestures = true
-        feed.isInspectable = true
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.customUserAgent = safariUserAgent
+        webView.allowsBackForwardNavigationGestures = true
+        webView.isInspectable = true
         super.init()
 
         handler.model = self
@@ -131,14 +141,14 @@ final class ReaderModel: NSObject, ObservableObject {
             self?.translationDownload = configuration
             self?.status = "翻译需要先下载系统语言包，请在弹出的窗口中确认"
         }
-        feed.navigationDelegate = self
-        feed.uiDelegate = self
-        urlObservation = feed.observe(\.url) { [weak self] _, _ in
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        urlObservation = webView.observe(\.url) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.updateNavigation() }
         }
-        feed.load(URLRequest(url: Self.home))
+        webView.load(URLRequest(url: Self.home))
         #if DEBUG_PROBE
-        DebugProbe.start(feed: feed)
+        DebugProbe.start(feed: webView)
         #endif
     }
 
@@ -147,41 +157,41 @@ final class ReaderModel: NSObject, ObservableObject {
     func go(_ destination: Destination) {
         retriedStartup = false
         if destination == .profile {
-            if isXURL(feed.url) { send("reader:native-nav") }
+            if isXURL(webView.url) { send("reader:native-nav") }
             return
         }
-        if let url = destination.url { feed.load(URLRequest(url: url)) }
+        if let url = destination.url { webView.load(URLRequest(url: url)) }
     }
 
     func signIn() {
         retriedStartup = false
-        feed.load(URLRequest(url: Self.login))
+        webView.load(URLRequest(url: Self.login))
     }
 
     func compose() {
-        feed.load(URLRequest(url: Self.compose))
+        webView.load(URLRequest(url: Self.compose))
     }
 
     func reload() {
         retriedStartup = false
         status = "正在重新加载 X 网页和脚本…"
-        feed.reloadFromOrigin()
+        webView.reloadFromOrigin()
     }
 
     func toggleLayout() {
-        guard isXURL(feed.url) else { return }
+        guard isXURL(webView.url) else { return }
         cardsEnabled.toggle()
         send("reader:toggle-layout")
     }
 
     func selectTopic(_ id: String) {
-        guard isXURL(feed.url) else { return }
+        guard isXURL(webView.url) else { return }
         if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
         send("reader:topic-select", [id])
     }
 
     func selectMore(_ label: String) {
-        guard isXURL(feed.url) else { return }
+        guard isXURL(webView.url) else { return }
         send("reader:more-select", [label])
     }
 
@@ -194,6 +204,31 @@ final class ReaderModel: NSObject, ObservableObject {
         send("reader:translation-ready")
     }
 
+    // MARK: Native cards
+
+    func openPost(_ path: String) {
+        guard post == nil, path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
+              let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
+        post = PostRequest(id: path, url: url)
+    }
+
+    /// Like, bookmark and the translation toggle run on the hidden web card; the rest open the post, whose page
+    /// has X's own composer and menus.
+    func cardAction(_ path: String, _ action: String) {
+        if ["like", "bookmark", "translation"].contains(action) {
+            send("reader:native-action", [path, action])
+        } else {
+            openPost(path)
+        }
+    }
+
+    private var nearBottom: Bool?
+    func nativeScrolled(nearBottom: Bool) {
+        guard nearBottom != self.nearBottom else { return }
+        self.nearBottom = nearBottom
+        send("reader:native-scroll", [nearBottom])
+    }
+
     func postFailed() {
         post = nil
         status = "原帖加载失败，可以再点一次卡片"
@@ -202,12 +237,12 @@ final class ReaderModel: NSObject, ObservableObject {
     // MARK: Page bridge
 
     private func send(_ channel: String, _ args: [Any] = []) {
-        feed.callAsyncJavaScript("globalThis.readerBridge?.__emit(channel, args)",
+        webView.callAsyncJavaScript("globalThis.readerBridge?.__emit(channel, args)",
                                  arguments: ["channel": channel, "args": args], in: nil, in: readerWorld)
     }
 
     private func fromFeed(_ message: WKScriptMessage) -> Bool {
-        message.webView === feed && message.frameInfo.isMainFrame && isXURL(feed.url)
+        message.webView === webView && message.frameInfo.isMainFrame && isXURL(webView.url)
     }
 
     fileprivate func receive(_ message: WKScriptMessage) {
@@ -235,18 +270,22 @@ final class ReaderModel: NSObject, ObservableObject {
             } else {
                 retriedStartup = true
                 status = "X 网页启动超时，正在重新加载…"
-                feed.reloadFromOrigin()
+                webView.reloadFromOrigin()
             }
         case "reader:open-post":
             guard let path = args.first as? String,
                   path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
                   post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
             post = PostRequest(id: path, url: url)
+        case "reader:posts":
+            guard let json = args.first as? String, json.utf8.count <= 20_000_000,
+                  let feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
+            self.feed = feed
         case "reader:open-notification":
-            guard feed.url?.path.hasPrefix("/notifications") == true, let destination = args.first as? String,
+            guard webView.url?.path.hasPrefix("/notifications") == true, let destination = args.first as? String,
                   destination.count <= 2000, let url = URL(string: destination, relativeTo: Self.home)?.absoluteURL,
                   url.host == "x.com", url.user == nil, url.password == nil else { return }
-            feed.load(URLRequest(url: url))
+            webView.load(URLRequest(url: url))
         case "reader:studio-target":
             guard args.count == 3, let id = args[0] as? String, let x = args[1] as? Int, let y = args[2] as? Int,
                   let click = studioClick, click.id == id, click.expires > Date() else { return }
@@ -284,10 +323,12 @@ final class ReaderModel: NSObject, ObservableObject {
                 #endif
                 return (nil, "translation failed: \(error)")
             }
+        case "reader:native-mode":
+            return (nativeCards, nil)
         case "reader:open-studio":
             if let href = args.first as? String, href.count <= 2000, let url = URL(string: href),
                isXURL(url), url.path.hasPrefix("/i/") {
-                feed.load(URLRequest(url: url))
+                webView.load(URLRequest(url: url))
                 return (true, nil)
             }
             studioRequestUntil = Date().addingTimeInterval(4)
@@ -299,11 +340,11 @@ final class ReaderModel: NSObject, ObservableObject {
 
     /// X only opens some creator studio tools for a trusted click, so send a real one to the web view.
     private func clickFeed(at point: CGPoint) {
-        guard let window = feed.window, point.x >= 0, point.y >= 0,
-              point.x < feed.bounds.width, point.y < feed.bounds.height else { return }
-        let local = NSPoint(x: point.x, y: feed.isFlipped ? point.y : feed.bounds.height - point.y)
-        let location = feed.convert(local, to: nil)
-        window.makeFirstResponder(feed)
+        guard let window = webView.window, point.x >= 0, point.y >= 0,
+              point.x < webView.bounds.width, point.y < webView.bounds.height else { return }
+        let local = NSPoint(x: point.x, y: webView.isFlipped ? point.y : webView.bounds.height - point.y)
+        let location = webView.convert(local, to: nil)
+        window.makeFirstResponder(webView)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                                               timestamp: ProcessInfo.processInfo.systemUptime,
@@ -315,7 +356,7 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     private func updateNavigation() {
-        guard isXURL(feed.url), let path = feed.url?.path else {
+        guard isXURL(webView.url), let path = webView.url?.path else {
             active = nil
             return
         }
@@ -331,7 +372,7 @@ final class ReaderModel: NSObject, ObservableObject {
     fileprivate func studioPopupCaught(_ catcher: StudioPopupCatcher, url: URL) {
         studioCatchers.removeAll { $0 === catcher }
         studioRequestUntil = .distantPast
-        feed.load(URLRequest(url: url))
+        webView.load(URLRequest(url: url))
     }
 
     private static func isStudioPath(_ url: URL) -> Bool {
@@ -370,7 +411,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
         // Creator studio tools open as popups; show them in the main view instead.
         if let url, isXURL(url), studioRequested || Self.isStudioPath(url) {
             studioRequestUntil = .distantPast
-            feed.load(URLRequest(url: url))
+            webView.load(URLRequest(url: url))
             return nil
         }
         if studioRequested, url == nil || url?.absoluteString == "about:blank" || url?.absoluteString == "" {
@@ -410,7 +451,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
     }
 }
 
-/// Receives the about:blank popup X opens for a studio tool and forwards its first real URL to the feed.
+/// Receives the about:blank popup X opens for a studio tool and forwards its first real URL to the webView.
 @MainActor
 final class StudioPopupCatcher: NSObject, WKNavigationDelegate {
     let webView: WKWebView

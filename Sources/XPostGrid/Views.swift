@@ -17,7 +17,8 @@ struct ContentView: View {
 
     /// The topic bar gets what the detail column has left after the title and the trailing buttons.
     private var topicBarWidth: CGFloat {
-        min(max(detailWidth - 480, 240), 1400)
+        // With the sidebar hidden its toggle moves into this toolbar too.
+        min(max(detailWidth - (model.sidebarVisible ? 550 : 630), 240), 1400)
     }
 
     private var columnVisibility: Binding<NavigationSplitViewVisibility> {
@@ -30,7 +31,14 @@ struct ContentView: View {
             Sidebar(model: model)
                 .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
         } detail: {
-            WebView(webView: model.feed)
+            ZStack {
+                WebView(webView: model.webView)
+                if model.nativeCards && model.cardsEnabled && model.feed.visible {
+                    NativeFeedView(model: model)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.2), value: model.nativeCards && model.feed.visible)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
                 .navigationTitle("XPostGrid")
                 .navigationSubtitle(model.status)
@@ -71,6 +79,13 @@ struct ContentView: View {
                 Label("刷新", systemImage: "arrow.clockwise")
             }
             .help("刷新（⌘R）")
+            Button {
+                model.nativeCards.toggle()
+            } label: {
+                Label(model.nativeCards ? "网页卡片" : "原生卡片",
+                      systemImage: model.nativeCards ? "globe" : "square.stack")
+            }
+            .help(model.nativeCards ? "改用网页绘制的卡片" : "改用原生液态玻璃卡片")
             Button(action: model.toggleLayout) {
                 Label(model.cardsEnabled ? "原网页" : "卡片",
                       systemImage: model.cardsEnabled ? "doc.richtext" : "square.grid.2x2")

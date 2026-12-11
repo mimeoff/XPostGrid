@@ -88,11 +88,13 @@ function startReader() {
         moreRequest = request;
         trigger.click();
         scheduleSync();
+        // The startup read (no label) waits longer: X can take a few seconds to show the menu while it is still
+        // loading, and a menu that appears after the request was dropped would stay open over the cards.
         setTimeout(() => {
             if (moreRequest !== request) return;
             moreRequest = undefined;
             if (label) ipcRenderer.send('reader:native-nav-unavailable');
-        }, 900);
+        }, label ? 900 : 6000);
     }
 
     function dismissMore(menu, trigger) {
@@ -324,11 +326,78 @@ function startReader() {
         requestAnimationFrame(() => {
             scheduled = false;
             sync();
+            publishNativeSoon();
         });
     }
 
+    // Native SwiftUI cards: the web cards stay in place (hidden) as the source of grouping, translation and
+    // actions; their content is sent to the app, which draws the cards itself.
+    let nativeMode = false;
+    let nativeBottom = null;
+    let lastPayload = '';
+    let publishTimer;
+
+    function publishNativeSoon() {
+        if (!nativeMode) return;
+        clearTimeout(publishTimer);
+        publishTimer = setTimeout(publishNative, 120);
+    }
+
+    function publishNative() {
+        if (!nativeMode) return;
+        const visible = !panel.hidden && !document.documentElement.classList.contains('x-reader-composer-open') &&
+            !/^\/notifications(?:\/|$)/.test(location.pathname);
+        const posts = visible ? Array.from(grid.children)
+            .filter(card => card.classList.contains('x-reader-card') && !card.classList.contains('x-reader-notification'))
+            .map(card => {
+                const members = Array.from(card.querySelectorAll(':scope > .x-reader-card-content[data-x-reader-path]'))
+                    .map(nativePost);
+                return { id: members[0]?.path || '', members };
+            })
+            .filter(card => card.id) : [];
+        const payload = JSON.stringify({ visible, status: loadStatus.textContent || '', timeline: timelineKey || '', posts });
+        if (payload === lastPayload) return;
+        lastPayload = payload;
+        ipcRenderer.send('reader:posts', payload);
+    }
+
+    function setNativeMode(on) {
+        nativeMode = Boolean(on);
+        nativeBottom = null;
+        lastPayload = '';
+        document.documentElement.classList.toggle('x-reader-native', nativeMode);
+        scheduleSync();
+    }
+
+    new MutationObserver(publishNativeSoon).observe(panel, { childList: true, subtree: true, characterData: true });
+    ipcRenderer.invoke('reader:native-mode').then(setNativeMode, () => {});
+    ipcRenderer.on('reader:native-mode', (_event, on) => setNativeMode(on));
+    ipcRenderer.on('reader:native-scroll', (_event, near) => {
+        nativeBottom = Boolean(near);
+        if (nativeBottom) loadWhenNearBottom();
+        else if (loading) finishLoading();
+    });
+    ipcRenderer.on('reader:native-action', (_event, path, action) => {
+        const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
+            .find(element => element.dataset.xReaderPath === path);
+        if (!copy) return;
+        if (action === 'translation') {
+            const note = copy.querySelector('.x-reader-translated');
+            if (note) toggleTranslation(note);
+            return;
+        }
+        const control = copy.querySelector(`[data-x-reader-action="${CSS.escape(action)}"]`);
+        if (!control) return;
+        const bounds = control.getBoundingClientRect();
+        control.dispatchEvent(new MouseEvent('click', {
+            bubbles: true, cancelable: true,
+            clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2
+        }));
+    });
+
     // Keep one screen of cards ready below the viewport; this also fills a screen that is not yet full.
     function nearBottom() {
+        if (nativeMode && nativeBottom !== null) return nativeBottom;
         return panel.scrollHeight - panel.scrollTop - panel.clientHeight <= panel.clientHeight;
     }
 
@@ -547,6 +616,93 @@ function postPath(article) {
     const url = permalink && URL.parse(permalink.href);
     if (url?.origin !== location.origin || !/^\/[A-Za-z0-9_]+\/status\/\d+$/.test(url.pathname)) return null;
     return url.pathname;
+}
+
+// A post's text as X shows it: line breaks kept, emoji images as their characters, links inline.
+function plainText(element) {
+    if (!element) return '';
+    let text = '';
+    const walk = node => {
+        if (node.nodeType === Node.TEXT_NODE) text += node.data;
+        else if (node.nodeName === 'IMG') text += node.getAttribute('alt') || '';
+        else if (node.nodeName === 'BR') text += '\n';
+        else node.childNodes.forEach(walk);
+    };
+    walk(element);
+    return text.trim();
+}
+
+// One post of a card, as plain data for the native cards.
+function nativePost(copy) {
+    const names = Array.from(copy.querySelectorAll('[data-testid="User-Name"]'));
+    const quoteRoot = names[1]?.closest('[role="link"]') || null;
+    const own = selector => Array.from(copy.querySelectorAll(selector)).filter(element => !quoteRoot?.contains(element));
+    const author = name => {
+        if (!name) return null;
+        const parts = name.innerText.split('\n').map(part => part.trim()).filter(part => part && part !== '·');
+        return {
+            name: parts[0] || '',
+            handle: parts.find(part => part.startsWith('@')) || '',
+            time: name.querySelector('time')?.innerText.trim() || '',
+            verified: Boolean(name.querySelector('[data-testid="icon-verified"]'))
+        };
+    };
+    const avatar = root => {
+        const src = root?.querySelector('[data-testid="Tweet-User-Avatar"] img, [data-testid^="UserAvatar-Container"] img')?.src;
+        return src ? src.replace('_normal.', '_bigger.') : null;
+    };
+    const photo = element => {
+        const image = element.querySelector('img');
+        const bounds = element.getBoundingClientRect();
+        return image?.src ? { url: image.src, aspect: bounds.height > 0 ? bounds.width / bounds.height : 1.5 } : null;
+    };
+    const main = own('[data-testid="tweetText"]')[0];
+    const note = main?.nextElementSibling?.classList.contains('x-reader-translated') ? main.nextElementSibling.textContent : null;
+    const video = own('[data-testid="videoPlayer"], [data-testid="videoComponent"]')[0];
+    const poster = video?.querySelector('video')?.poster || video?.querySelector('img')?.src;
+    const videoBounds = video?.getBoundingClientRect();
+    const link = own('[data-testid="card.wrapper"]')[0];
+    const linkImage = link?.querySelector('img')?.src;
+    const linkBounds = link?.querySelector('img')?.closest('div[style], a')?.getBoundingClientRect();
+    const controls = actionControls(copy);
+    const actions = {};
+    for (const [action, control] of Object.entries(controls)) {
+        if (!control || action === 'more') continue;
+        const testid = control.dataset.testid || '';
+        actions[action] = {
+            count: control.innerText.trim(),
+            active: ['unlike', 'unretweet', 'removeBookmark'].includes(testid)
+        };
+    }
+    let quote = null;
+    if (quoteRoot) {
+        const quotePhoto = quoteRoot.querySelector('[data-testid="tweetPhoto"]');
+        quote = {
+            author: author(names[1]),
+            avatar: avatar(quoteRoot),
+            text: plainText(quoteRoot.querySelector('[data-testid="tweetText"]')),
+            photo: quotePhoto ? photo(quotePhoto) : null
+        };
+    }
+    return {
+        path: copy.dataset.xReaderPath,
+        social: own('[data-testid="socialContext"]')[0]?.innerText.trim() || null,
+        author: author(names[0]),
+        avatar: avatar(copy),
+        text: plainText(main),
+        note,
+        showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
+        photos: own('[data-testid="tweetPhoto"]').filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]'))
+            .map(photo).filter(Boolean),
+        video: poster ? { url: poster, aspect: videoBounds?.height > 0 ? videoBounds.width / videoBounds.height : 16 / 9 } : null,
+        link: link ? {
+            image: linkImage || null,
+            aspect: linkBounds?.height > 0 ? linkBounds.width / linkBounds.height : 1.91,
+            title: link.innerText.split('\n').map(part => part.trim()).filter(Boolean).slice(0, 3).join('\n')
+        } : null,
+        quote,
+        actions
+    };
 }
 
 // When a menu was last opened from a card; 0 when none is open.

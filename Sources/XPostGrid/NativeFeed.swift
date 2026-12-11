@@ -1,0 +1,405 @@
+import SwiftUI
+
+// MARK: Data sent by the page script
+
+struct Feed: Decodable, Equatable {
+    var visible = false
+    var status = ""
+    var timeline = ""
+    var posts: [FeedCard] = []
+}
+
+/// One card: a post, or several connected posts of a thread.
+struct FeedCard: Decodable, Equatable, Identifiable {
+    let id: String
+    let members: [FeedPost]
+}
+
+struct FeedPost: Decodable, Equatable, Identifiable {
+    struct Author: Decodable, Equatable {
+        let name: String
+        let handle: String
+        let time: String
+        let verified: Bool
+    }
+
+    struct Media: Decodable, Equatable {
+        let url: String
+        let aspect: Double
+    }
+
+    struct Link: Decodable, Equatable {
+        let image: String?
+        let aspect: Double
+        let title: String
+    }
+
+    struct Quote: Decodable, Equatable {
+        let author: Author?
+        let avatar: String?
+        let text: String
+        let photo: Media?
+    }
+
+    struct Action: Decodable, Equatable {
+        let count: String
+        let active: Bool
+    }
+
+    let path: String
+    let social: String?
+    let author: Author?
+    let avatar: String?
+    let text: String
+    let note: String?
+    let showMore: Bool
+    let photos: [Media]
+    let video: Media?
+    let link: Link?
+    let quote: Quote?
+    let actions: [String: Action]
+
+    var id: String { path }
+}
+
+// MARK: Feed
+
+/// The timeline as native cards in Liquid Glass, laid out in columns of at least 380pt like the web cards.
+struct NativeFeedView: View {
+    @ObservedObject var model: ReaderModel
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var position = ScrollPosition(edge: .top)
+
+    private let spacing: CGFloat = 14
+    private let minimumColumn: CGFloat = 380
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width - spacing * 2
+            let count = max(1, Int((width + spacing) / (minimumColumn + spacing)))
+            let columnWidth = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
+            ScrollView {
+                VStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: spacing) {
+                        ForEach(Array(columns(count: count, width: columnWidth).enumerated()), id: \.offset) { _, cards in
+                            LazyVStack(spacing: spacing) {
+                                ForEach(cards) { card in
+                                    FeedCardView(card: card, model: model)
+                                }
+                            }
+                            .frame(width: columnWidth)
+                        }
+                    }
+                    if !model.feed.status.isEmpty {
+                        Text(model.feed.status)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 8)
+                    }
+                }
+                .padding(spacing)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
+                    <= geometry.containerSize.height
+            } action: { _, near in
+                model.nativeScrolled(nearBottom: near)
+            }
+            .onChange(of: model.feed.timeline) {
+                position.scrollTo(edge: .top)
+            }
+        }
+        .background(backdrop)
+    }
+
+    /// Cards go, in order, to the column that is shortest so far (by an estimate of their height), so cards
+    /// already placed keep their column when more load.
+    private func columns(count: Int, width: CGFloat) -> [[FeedCard]] {
+        var columns = Array(repeating: [FeedCard](), count: count)
+        var heights = Array(repeating: CGFloat(0), count: count)
+        for card in model.feed.posts {
+            let index = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            columns[index].append(card)
+            heights[index] += estimatedHeight(card, width: width) + spacing
+        }
+        return columns
+    }
+
+    private func estimatedHeight(_ card: FeedCard, width: CGFloat) -> CGFloat {
+        let textWidth = max(120, width - 82)
+        return card.members.reduce(28) { total, post in
+            var height: CGFloat = 84
+            let lines = post.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { lines, line in
+                lines + max(1, Int(ceil(CGFloat(line.count) * 15 / textWidth)))
+            }
+            height += CGFloat(lines) * 21
+            if let photo = post.photos.first { height += textWidth / max(0.5, min(2.5, photo.aspect)) + 8 }
+            if let video = post.video { height += textWidth / max(0.5, min(2.5, video.aspect)) + 8 }
+            if let link = post.link { height += (link.image == nil ? 0 : textWidth / max(1, link.aspect)) + 60 }
+            if post.quote != nil { height += 110 }
+            return total + height
+        }
+    }
+
+    /// A soft tint behind the glass, so it has something to pick up.
+    private var backdrop: some View {
+        let dark = colorScheme == .dark
+        return ZStack {
+            (dark ? Color(red: 0.04, green: 0.06, blue: 0.08) : Color(red: 0.93, green: 0.95, blue: 0.97))
+            RadialGradient(colors: [Color.blue.opacity(dark ? 0.28 : 0.22), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 700)
+            RadialGradient(colors: [Color.pink.opacity(dark ? 0.16 : 0.16), .clear],
+                           center: .topTrailing, startRadius: 0, endRadius: 600)
+            RadialGradient(colors: [Color.teal.opacity(dark ? 0.16 : 0.16), .clear],
+                           center: .bottom, startRadius: 0, endRadius: 700)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: Card
+
+struct FeedCardView: View {
+    let card: FeedCard
+    let model: ReaderModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(card.members.enumerated()), id: \.element.id) { index, post in
+                FeedPostView(post: post, model: model, continues: index < card.members.count - 1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+    }
+}
+
+struct FeedPostView: View {
+    let post: FeedPost
+    let model: ReaderModel
+    /// Another post of the thread follows in the same card.
+    let continues: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 4) {
+                Avatar(url: post.avatar, size: 40)
+                if continues {
+                    Capsule()
+                        .fill(.secondary.opacity(0.35))
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(width: 40)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let social = post.social {
+                    Label(social, systemImage: "arrow.2.squarepath")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let author = post.author { AuthorLine(author: author) }
+                if !post.text.isEmpty {
+                    Text(post.text)
+                        .font(.system(size: 15))
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let note = post.note {
+                    Button(note) { model.cardAction(post.path, "translation") }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if post.showMore {
+                    Text("显示更多").font(.callout).foregroundStyle(.tint)
+                }
+                PhotoGrid(photos: post.photos)
+                if let video = post.video {
+                    MediaImage(media: video)
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.title2)
+                                .padding(16)
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                }
+                if let link = post.link { LinkPreview(link: link) }
+                if let quote = post.quote { QuoteView(quote: quote) }
+                ActionBar(post: post, model: model)
+            }
+            .padding(.bottom, continues ? 14 : 0)
+        }
+        .contentShape(.rect)
+        .onTapGesture { model.openPost(post.path) }
+    }
+}
+
+struct AuthorLine: View {
+    let author: FeedPost.Author
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(author.name).fontWeight(.semibold).lineLimit(1)
+            if author.verified {
+                Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue).font(.caption)
+            }
+            Text([author.handle, author.time].filter { !$0.isEmpty }.joined(separator: " · "))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(.system(size: 14))
+    }
+}
+
+struct Avatar: View {
+    let url: String?
+    let size: CGFloat
+
+    var body: some View {
+        AsyncImage(url: url.flatMap(URL.init(string:))) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Circle().fill(.quaternary)
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+    }
+}
+
+struct MediaImage: View {
+    let media: FeedPost.Media
+    var maxAspect = 2.5
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(max(0.6, min(maxAspect, media.aspect)), contentMode: .fit)
+            .overlay {
+                AsyncImage(url: URL(string: media.url)) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(.quaternary)
+                }
+            }
+            .clipShape(.rect(cornerRadius: 14))
+    }
+}
+
+struct PhotoGrid: View {
+    let photos: [FeedPost.Media]
+
+    var body: some View {
+        switch photos.count {
+        case 0:
+            EmptyView()
+        case 1:
+            MediaImage(media: photos[0])
+        default:
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                ForEach(Array(photos.prefix(4).enumerated()), id: \.offset) { _, photo in
+                    Color.clear
+                        .aspectRatio(photos.count == 2 ? 0.8 : 1.3, contentMode: .fit)
+                        .overlay {
+                            AsyncImage(url: URL(string: photo.url)) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Rectangle().fill(.quaternary)
+                            }
+                        }
+                        .clipped()
+                }
+            }
+            .clipShape(.rect(cornerRadius: 14))
+        }
+    }
+}
+
+struct LinkPreview: View {
+    let link: FeedPost.Link
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let image = link.image {
+                MediaImage(media: .init(url: image, aspect: link.aspect))
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
+            }
+            Text(link.title)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .padding(10)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
+        .clipShape(.rect(cornerRadius: 14))
+    }
+}
+
+struct QuoteView: View {
+    let quote: FeedPost.Quote
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Avatar(url: quote.avatar, size: 20)
+                if let author = quote.author { AuthorLine(author: author) }
+            }
+            if !quote.text.isEmpty {
+                Text(quote.text)
+                    .font(.system(size: 14))
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let photo = quote.photo { MediaImage(media: photo, maxAspect: 2) }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator))
+    }
+}
+
+struct ActionBar: View {
+    let post: FeedPost
+    let model: ReaderModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            item("reply", "bubble.left", "回复")
+            Spacer(minLength: 4)
+            item("repost", "arrow.2.squarepath", "转帖", activeColor: .green)
+            Spacer(minLength: 4)
+            item("like", "heart", "喜欢", activeSymbol: "heart.fill", activeColor: .pink)
+            Spacer(minLength: 4)
+            item("analytics", "chart.bar", "查看")
+            Spacer(minLength: 4)
+            item("bookmark", "bookmark", "书签", activeSymbol: "bookmark.fill", activeColor: .blue)
+            item("share", "square.and.arrow.up", "分享")
+                .padding(.leading, 10)
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(.secondary)
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func item(_ action: String, _ symbol: String, _ label: String,
+                      activeSymbol: String? = nil, activeColor: Color = .accentColor) -> some View {
+        let state = post.actions[action]
+        let active = state?.active ?? false
+        Button {
+            model.cardAction(post.path, action)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
+                if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
+            }
+            .foregroundStyle(active ? activeColor : .secondary)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(label)
+    }
+}
