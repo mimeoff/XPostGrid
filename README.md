@@ -24,7 +24,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - Consecutive posts in a thread are shown together in one card.
 - Images, videos, GIFs, link previews and quoted posts appear right in the card.
 - More posts load automatically as you scroll down. Images load only when their card comes on screen and are kept in a memory cache.
-- On first launch, card-shaped placeholders fill the screen until the posts arrive.
+- On first launch, a small loading indicator sits in the middle until the posts arrive, then the cards fade in.
 
 **Native interface (macOS 26 Liquid Glass)**
 - Cards, the toolbar and the topic buttons all use Liquid Glass.
@@ -75,7 +75,7 @@ Sources/XPostGrid/
     ReaderModel.swift     App state and messaging with the X page
     AppTypes.swift        Sidebar destinations, themes, topics
   Views/                  Window, sidebar, topic bar and post sheet
-  Feed/                   Native cards: masonry layout, card content, images, video, placeholders
+  Feed/                   Native cards: masonry layout, card content, images, video
   Web/
     PageScripts.swift     Scripts and helpers injected into the X page
   Translation/            Apple on-device translation and Google Translate

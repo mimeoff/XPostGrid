@@ -4,6 +4,7 @@ import SwiftUI
 struct NativeFeedView: View {
     @ObservedObject var model: ReaderModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position = ScrollPosition(edge: .top)
     @State private var layout = ColumnLayout()
     /// Where the scrolling last changed direction; the toolbar hides or comes back once it has moved far enough.
@@ -37,32 +38,33 @@ struct NativeFeedView: View {
             let loadingFirstScreen = model.feed.posts.isEmpty && (!model.feed.status.isEmpty || model.startingUp)
             ScrollView {
                 VStack(spacing: 12) {
-                    HStack(alignment: .top, spacing: spacing) {
+                    ZStack(alignment: .top) {
                         if loadingFirstScreen {
-                            // Placeholder cards fill the first screen while X's first page loads.
-                            ForEach(0..<grid.count, id: \.self) { column in
-                                VStack(spacing: spacing) {
-                                    ForEach(0..<4, id: \.self) { row in
-                                        SkeletonCard(seed: column * 4 + row)
-                                    }
-                                }
-                                .frame(width: grid.columnWidth)
-                            }
+                            // Until X's first page arrives there is nothing real to show, so no made-up cards
+                            // either: one small indicator in the middle of the window.
+                            FirstLoadIndicator(text: model.feed.status)
+                                .frame(height: max(0, geometry.size.height - spacing * 2))
+                                .transition(.opacity)
                         } else {
-                            ForEach(Array(columns(count: grid.count, width: grid.columnWidth).enumerated()),
-                                    id: \.offset) { _, cards in
-                                LazyVStack(spacing: spacing) {
-                                    ForEach(cards) { card in
-                                        FeedCardView(card: card, model: model)
+                            HStack(alignment: .top, spacing: spacing) {
+                                ForEach(Array(columns(count: grid.count, width: grid.columnWidth).enumerated()),
+                                        id: \.offset) { _, cards in
+                                    LazyVStack(spacing: spacing) {
+                                        ForEach(cards) { card in
+                                            FeedCardView(card: card, model: model)
+                                        }
                                     }
+                                    .frame(width: grid.columnWidth)
                                 }
-                                .frame(width: grid.columnWidth)
                             }
+                            // The first cards fade in as the indicator fades out, rising slightly into place.
+                            .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 12)))
                         }
                     }
                     .frame(width: grid.contentWidth)
                     .frame(maxWidth: .infinity)
                     .animation(.smooth(duration: 0.25), value: grid.count)
+                    .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.4), value: loadingFirstScreen)
                     if !model.feed.status.isEmpty, !loadingFirstScreen {
                         Text(model.feed.status)
                             .font(.callout)
@@ -162,6 +164,24 @@ struct NativeFeedView: View {
                            center: .bottom, startRadius: 0, endRadius: 700)
         }
         .ignoresSafeArea()
+    }
+}
+
+/// Shown in the middle of the window while the first posts load: a spinner and what is happening.
+private struct FirstLoadIndicator: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(text.isEmpty ? L("正在加载帖子…", "Loading posts…") : text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
