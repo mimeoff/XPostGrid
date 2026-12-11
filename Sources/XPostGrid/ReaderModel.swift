@@ -130,6 +130,8 @@ final class ReaderModel: NSObject, ObservableObject {
                                               forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: styleScript(timelineCSS, id: "x-reader-style"), injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: readerWorld))
+        controller.addUserScript(WKUserScript(source: videoScript, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: .page))
         controller.add(handler, contentWorld: readerWorld, name: "reader")
         controller.addScriptMessageHandler(handler, contentWorld: readerWorld, name: "readerInvoke")
 

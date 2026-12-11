@@ -371,6 +371,14 @@ function startReader() {
     }
 
     new MutationObserver(publishNativeSoon).observe(panel, { childList: true, subtree: true, characterData: true });
+    document.addEventListener('xpostgrid:videos', event => {
+        try {
+            for (const [id, videos] of Object.entries(JSON.parse(event.detail))) postVideos.set(id, videos);
+        } catch {
+            return;
+        }
+        publishNativeSoon();
+    });
     ipcRenderer.invoke('reader:native-mode').then(setNativeMode, () => {});
     ipcRenderer.on('reader:native-mode', (_event, on) => setNativeMode(on));
     ipcRenderer.on('reader:native-scroll', (_event, near) => {
@@ -666,6 +674,9 @@ function textRuns(element) {
     return runs.filter(run => run[0]);
 }
 
+// Video files of posts by post id, collected from X's API responses by a script in X's page (native app only).
+const postVideos = new Map();
+
 // One post of a card, as plain data for the native cards.
 function nativePost(copy) {
     const names = Array.from(copy.querySelectorAll('[data-testid="User-Name"]'));
@@ -730,7 +741,17 @@ function nativePost(copy) {
         showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
         photos: own('[data-testid="tweetPhoto"]').filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]'))
             .map(photo).filter(Boolean),
-        video: poster ? { url: poster, aspect: videoBounds?.height > 0 ? videoBounds.width / videoBounds.height : 16 / 9 } : null,
+        video: poster ? (() => {
+            const id = copy.dataset.xReaderPath.split('/').pop();
+            const file = postVideos.get(id)?.[0];
+            return {
+                url: poster,
+                aspect: videoBounds?.height > 0 ? videoBounds.width / videoBounds.height : (file?.aspect || 16 / 9),
+                // HLS starts quickly at a size that suits; GIFs only come as a small mp4.
+                src: (file?.gif ? file?.mp4 : file?.hls || file?.mp4) || null,
+                gif: Boolean(file?.gif)
+            };
+        })() : null,
         link: link ? {
             image: linkImage || null,
             aspect: linkBounds?.height > 0 ? linkBounds.width / linkBounds.height : 1.91,

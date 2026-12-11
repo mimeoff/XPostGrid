@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 // MARK: Data sent by the page script
@@ -28,6 +29,10 @@ struct FeedPost: Decodable, Equatable, Identifiable {
     struct Media: Decodable, Equatable {
         let url: String
         let aspect: Double
+        /// For a video: the file to play (mp4 or HLS), when X's API response had it.
+        var src: String?
+        /// An animated GIF, which X stores as a silent looping video.
+        var gif: Bool?
     }
 
     struct Link: Decodable, Equatable {
@@ -87,6 +92,7 @@ struct NativeFeedView: View {
     @ObservedObject var model: ReaderModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var position = ScrollPosition(edge: .top)
+    @State private var layout = ColumnLayout()
 
     private let spacing: CGFloat = 14
     private let minimumColumn: CGFloat = 380
@@ -131,13 +137,15 @@ struct NativeFeedView: View {
         .background(backdrop)
     }
 
-    /// Cards go, in order, to the column that is shortest so far (by an estimate of their height), so cards
-    /// already placed keep their column when more load.
+    /// Each card keeps the column it was first given (so a card, and a video playing in it, is never rebuilt
+    /// because others arrived); a new card goes to the column that is shortest so far, by an estimate of heights.
     private func columns(count: Int, width: CGFloat) -> [[FeedCard]] {
+        layout.reset(count: count, timeline: model.feed.timeline)
         var columns = Array(repeating: [FeedCard](), count: count)
         var heights = Array(repeating: CGFloat(0), count: count)
         for card in model.feed.posts {
-            let index = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            let index = layout.column[card.id] ?? (heights.indices.min { heights[$0] < heights[$1] } ?? 0)
+            layout.column[card.id] = index
             columns[index].append(card)
             heights[index] += estimatedHeight(card, width: width) + spacing
         }
@@ -173,6 +181,20 @@ struct NativeFeedView: View {
                            center: .bottom, startRadius: 0, endRadius: 700)
         }
         .ignoresSafeArea()
+    }
+}
+
+/// Remembers the column of each card until the number of columns or the timeline changes.
+final class ColumnLayout {
+    var column: [String: Int] = [:]
+    private var count = 0
+    private var timeline = ""
+
+    func reset(count: Int, timeline: String) {
+        guard count != self.count || timeline != self.timeline else { return }
+        self.count = count
+        self.timeline = timeline
+        column = [:]
     }
 }
 
@@ -231,23 +253,17 @@ struct FeedPostView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let note = post.note {
-                    Button(note) { model.cardAction(post.path, "translation") }
-                        .buttonStyle(.plain)
+                    Text(note)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .cardControl { model.cardAction(post.path, "translation") }
                 }
                 if post.showMore {
                     Text("显示更多").font(.callout).foregroundStyle(.tint)
                 }
                 PhotoGrid(photos: post.photos)
                 if let video = post.video {
-                    MediaImage(media: video)
-                        .overlay {
-                            Image(systemName: "play.fill")
-                                .font(.title2)
-                                .padding(16)
-                                .glassEffect(.regular.interactive(), in: .circle)
-                        }
+                    InlineVideo(media: video) { model.openPost(post.path) }
                 }
                 if let link = post.link { LinkPreview(link: link) }
                 if let quote = post.quote { QuoteView(quote: quote) }
@@ -430,20 +446,128 @@ struct ActionButton: View {
     var body: some View {
         let state = post.actions[action]
         let active = state?.active ?? false
-        Button {
-            model.cardAction(post.path, action, frame: frame)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
-                if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(active ? activeColor : .secondary)
-            .padding(.vertical, 3)
-            .contentShape(.rect)
+        HStack(spacing: 4) {
+            Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
+            if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
         }
-        .buttonStyle(.plain)
+        .font(.system(size: 13))
+        .foregroundStyle(active ? activeColor : .secondary)
+        .padding(.vertical, 3)
+        .padding(.horizontal, 2)
+        .cardControl { model.cardAction(post.path, action, frame: frame) }
+        .accessibilityLabel(label)
         .help(label)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("detail")) } action: { frame = $0 }
+    }
+}
+
+// MARK: Video
+
+/// A post's video in the card. Videos start on a click with the system player's controls; animated GIFs play
+/// muted on a loop while they are on screen. Without a file (X's response not seen yet) the post opens instead.
+struct InlineVideo: View {
+    let media: FeedPost.Media
+    let openPost: () -> Void
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+
+    private var isGIF: Bool { media.gif ?? false }
+    private var file: URL? { media.src.flatMap(URL.init(string:)) }
+
+    var body: some View {
+        MediaImage(media: media)
+            .overlay {
+                if let player {
+                    PlayerView(player: player, controls: !isGIF)
+                        .clipShape(.rect(cornerRadius: 14))
+                } else if !isGIF {
+                    Image(systemName: "play.fill")
+                        .font(.title2)
+                        .padding(16)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                }
+            }
+            // Clicking anywhere on the cover plays it, instead of opening the post like the rest of the card.
+            .cardControl(enabled: player == nil && !isGIF, action: start)
+            .help(player == nil && !isGIF ? (file == nil ? "打开帖子播放" : "播放") : "")
+            .overlay(alignment: .bottomLeading) {
+                if isGIF {
+                    Text("GIF")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(8)
+                }
+            }
+            .onAppear { if isGIF { start() } }
+            .onDisappear(perform: stop)
+            .onChange(of: media.src) { if isGIF, player == nil { start() } }
+    }
+
+    private func start() {
+        #if DEBUG_PROBE
+        print("VIDEO-START", media.src ?? "nil", "gif", isGIF)
+        fflush(stdout)
+        #endif
+        guard let file else {
+            if !isGIF { openPost() }
+            return
+        }
+        let queue = AVQueuePlayer()
+        if isGIF {
+            queue.isMuted = true
+            looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(url: file))
+        } else {
+            queue.insert(AVPlayerItem(url: file), after: nil)
+        }
+        player = queue
+        queue.play()
+        #if DEBUG_PROBE
+        Task { @MainActor in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(500))
+                let item = queue.currentItem
+                print("VIDEO-STATE", item?.status.rawValue ?? -1, item?.error.map { "\($0)" } ?? "-",
+                      String(format: "%.1f", queue.currentTime().seconds), "rate", queue.rate)
+                fflush(stdout)
+            }
+        }
+        #endif
+    }
+
+    private func stop() {
+        player?.pause()
+        looper = nil
+        player = nil
+    }
+}
+
+struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+    let controls: Bool
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = controls ? .floating : .none
+        view.videoGravity = .resizeAspect
+        view.allowsPictureInPicturePlayback = controls
+        view.showsFullScreenToggleButton = controls
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+}
+
+extension View {
+    /// A control inside a card. The card opens its post on a click, and that tap gesture would otherwise also
+    /// take clicks meant for buttons inside it, so these take theirs with a higher priority.
+    func cardControl(enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        contentShape(.rect)
+            .highPriorityGesture(TapGesture().onEnded(action), including: enabled ? .all : .subviews)
+            .accessibilityAddTraits(.isButton)
     }
 }

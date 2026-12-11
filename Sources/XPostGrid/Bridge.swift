@@ -49,6 +49,72 @@ let bridgeScript = """
 """
 
 /// Adds a stylesheet to X pages once the document exists.
+/// Runs in X's own page: X's API responses carry each post's video files (the page itself only has a temporary
+/// blob: address), so they are collected from there and handed to the reader's script as a DOM event.
+let videoScript = #"""
+(() => {
+    const pick = info => {
+        const variants = Array.isArray(info.variants) ? info.variants : [];
+        const mp4 = variants.filter(item => item.content_type === 'video/mp4')
+            .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+        const hls = variants.find(item => item.content_type === 'application/x-mpegURL');
+        return { mp4: mp4?.url || null, hls: hls?.url || null };
+    };
+    const scan = data => {
+        const found = {};
+        const walk = (node, depth) => {
+            if (!node || typeof node !== 'object' || depth > 80) return;
+            if (Array.isArray(node)) {
+                for (const item of node) walk(item, depth + 1);
+                return;
+            }
+            const media = node.extended_entities?.media;
+            if (typeof node.id_str === 'string' && Array.isArray(media)) {
+                const videos = media.filter(item => item?.video_info).map(item => {
+                    const ratio = item.video_info.aspect_ratio;
+                    return {
+                        gif: item.type === 'animated_gif',
+                        poster: item.media_url_https || null,
+                        aspect: Array.isArray(ratio) && ratio[1] ? ratio[0] / ratio[1] : null,
+                        ...pick(item.video_info)
+                    };
+                }).filter(item => item.mp4 || item.hls);
+                if (videos.length) found[node.id_str] = videos;
+            }
+            for (const key in node) walk(node[key], depth + 1);
+        };
+        walk(data, 0);
+        if (Object.keys(found).length) {
+            document.dispatchEvent(new CustomEvent('xpostgrid:videos', { detail: JSON.stringify(found) }));
+        }
+    };
+    const relevant = url => typeof url === 'string' && /\/i\/api\/|\/graphql\//.test(url);
+
+    const fetch = window.fetch;
+    window.fetch = function (...args) {
+        const result = fetch.apply(this, args);
+        result.then(response => {
+            if (relevant(response.url) && (response.headers.get('content-type') || '').includes('json')) {
+                response.clone().json().then(scan, () => {});
+            }
+        }, () => {});
+        return result;
+    };
+
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (...args) {
+        this.addEventListener('load', () => {
+            try {
+                if (!relevant(this.responseURL)) return;
+                if (this.responseType === 'json') scan(this.response);
+                else if (this.responseType === '' || this.responseType === 'text') scan(JSON.parse(this.responseText));
+            } catch {}
+        });
+        return send.apply(this, args);
+    };
+})();
+"""#
+
 func styleScript(_ css: String, id: String) -> String {
     """
     (() => {
