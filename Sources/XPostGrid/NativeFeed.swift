@@ -4,6 +4,8 @@ import SwiftUI
 
 struct Feed: Decodable, Equatable {
     var visible = false
+    /// X's composer or a menu is open over the cards.
+    var overlay = false
     var status = ""
     var timeline = ""
     var posts: [FeedCard] = []
@@ -51,6 +53,8 @@ struct FeedPost: Decodable, Equatable, Identifiable {
     let author: Author?
     let avatar: String?
     let text: String
+    /// The text as [text, link] runs, so mentions, hashtags and URLs can be followed.
+    let runs: [[String?]]
     let note: String?
     let showMore: Bool
     let photos: [Media]
@@ -60,6 +64,20 @@ struct FeedPost: Decodable, Equatable, Identifiable {
     let actions: [String: Action]
 
     var id: String { path }
+
+    var attributedText: AttributedString {
+        var result = AttributedString()
+        for run in runs {
+            guard let text = run.first ?? nil else { continue }
+            var part = AttributedString(text)
+            if run.count > 1, let href = run[1], let url = URL(string: href) {
+                part.link = url
+                part.foregroundColor = .accentColor
+            }
+            result += part
+        }
+        return result
+    }
 }
 
 // MARK: Feed
@@ -201,9 +219,13 @@ struct FeedPostView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if let author = post.author { AuthorLine(author: author) }
+                HStack(alignment: .firstTextBaseline) {
+                    if let author = post.author { AuthorLine(author: author) }
+                    Spacer(minLength: 4)
+                    ActionButton(post: post, model: model, action: "more", symbol: "ellipsis", label: "更多")
+                }
                 if !post.text.isEmpty {
-                    Text(post.text)
+                    Text(post.attributedText)
                         .font(.system(size: 15))
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -235,6 +257,10 @@ struct FeedPostView: View {
         }
         .contentShape(.rect)
         .onTapGesture { model.openPost(post.path) }
+        .environment(\.openURL, OpenURLAction { url in
+            model.open(url)
+            return .handled
+        })
     }
 }
 
@@ -367,39 +393,57 @@ struct ActionBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            item("reply", "bubble.left", "回复")
+            button("reply", "bubble.left", "回复")
             Spacer(minLength: 4)
-            item("repost", "arrow.2.squarepath", "转帖", activeColor: .green)
+            button("repost", "arrow.2.squarepath", "转帖", activeColor: .green)
             Spacer(minLength: 4)
-            item("like", "heart", "喜欢", activeSymbol: "heart.fill", activeColor: .pink)
+            button("like", "heart", "喜欢", activeSymbol: "heart.fill", activeColor: .pink)
             Spacer(minLength: 4)
-            item("analytics", "chart.bar", "查看")
+            button("analytics", "chart.bar", "查看")
             Spacer(minLength: 4)
-            item("bookmark", "bookmark", "书签", activeSymbol: "bookmark.fill", activeColor: .blue)
-            item("share", "square.and.arrow.up", "分享")
+            button("bookmark", "bookmark", "书签", activeSymbol: "bookmark.fill", activeColor: .blue)
+            button("share", "square.and.arrow.up", "分享")
                 .padding(.leading, 10)
         }
-        .font(.system(size: 13))
-        .foregroundStyle(.secondary)
         .padding(.top, 2)
     }
 
-    @ViewBuilder
-    private func item(_ action: String, _ symbol: String, _ label: String,
-                      activeSymbol: String? = nil, activeColor: Color = .accentColor) -> some View {
+    private func button(_ action: String, _ symbol: String, _ label: String,
+                        activeSymbol: String? = nil, activeColor: Color = .accentColor) -> ActionButton {
+        ActionButton(post: post, model: model, action: action, symbol: symbol, label: label,
+                     activeSymbol: activeSymbol, activeColor: activeColor)
+    }
+}
+
+/// One of a card's buttons. It runs X's own button for the post, and passes its frame along so that X's menu
+/// can open next to it.
+struct ActionButton: View {
+    let post: FeedPost
+    let model: ReaderModel
+    let action: String
+    let symbol: String
+    let label: String
+    var activeSymbol: String?
+    var activeColor: Color = .accentColor
+    @State private var frame: CGRect?
+
+    var body: some View {
         let state = post.actions[action]
         let active = state?.active ?? false
         Button {
-            model.cardAction(post.path, action)
+            model.cardAction(post.path, action, frame: frame)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
                 if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
             }
+            .font(.system(size: 13))
             .foregroundStyle(active ? activeColor : .secondary)
+            .padding(.vertical, 3)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(label)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("detail")) } action: { frame = $0 }
     }
 }

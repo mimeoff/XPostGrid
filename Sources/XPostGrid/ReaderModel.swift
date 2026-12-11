@@ -95,7 +95,13 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
     /// What the page script last sent for the native cards.
-    @Published private(set) var feed = Feed()
+    @Published private(set) var feed = Feed() {
+        didSet {
+            // Transparent only while X's composer or a menu floats over the native cards: X's page fails to
+            // start ("Something went wrong") when the web view is transparent from the beginning.
+            if feed.overlay != oldValue.overlay { webView.setValue(!feed.overlay, forKey: "drawsBackground") }
+        }
+    }
 
     let webView: WKWebView
     private let translator = PostTranslator()
@@ -212,13 +218,24 @@ final class ReaderModel: NSObject, ObservableObject {
         post = PostRequest(id: path, url: url)
     }
 
-    /// Like, bookmark and the translation toggle run on the hidden web card; the rest open the post, whose page
-    /// has X's own composer and menus.
-    func cardAction(_ path: String, _ action: String) {
-        if ["like", "bookmark", "translation"].contains(action) {
-            send("reader:native-action", [path, action])
+    /// Runs a native card's button on its hidden web card. X's composer and menus then appear over the native
+    /// cards (the page turns transparent); a menu is placed next to `frame`, in the web view's coordinates.
+    func cardAction(_ path: String, _ action: String, frame: CGRect? = nil) {
+        var args: [Any] = [path, action]
+        if let frame {
+            args += [Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)]
+        }
+        send("reader:native-action", args)
+    }
+
+    /// A link in a native card: posts and other X pages open in the sheet, the rest in the default browser.
+    func open(_ url: URL) {
+        guard ["http", "https"].contains(url.scheme) else { return }
+        if isXURL(url) {
+            guard post == nil else { return }
+            post = PostRequest(id: url.absoluteString, url: url)
         } else {
-            openPost(path)
+            NSWorkspace.shared.open(url)
         }
     }
 

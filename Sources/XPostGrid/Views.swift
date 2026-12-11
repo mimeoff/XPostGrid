@@ -32,12 +32,16 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
         } detail: {
             ZStack {
+                // While X's composer or a menu is open the (then transparent) page goes over the native cards.
                 WebView(webView: model.webView)
+                    .zIndex(model.feed.overlay ? 1 : 0)
                 if model.nativeCards && model.cardsEnabled && model.feed.visible {
                     NativeFeedView(model: model)
                         .transition(.opacity)
+                        .zIndex(model.feed.overlay ? 0 : 1)
                 }
             }
+            .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && model.feed.visible)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
                 .navigationTitle("XPostGrid")

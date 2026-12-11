@@ -206,3 +206,17 @@ html.x-reader-native #x-reader-panel .x-reader-grid {
     /* Not visibility: hidden, which would also empty innerText. */
     opacity: 0;
 }
+
+/* While X's composer or a menu is open over the native cards, the page is transparent except for X's layers. */
+html.x-reader-native.x-reader-composer-open,
+html.x-reader-native.x-reader-composer-open body,
+html.x-reader-native.x-reader-composer-open #react-root,
+html.x-reader-native.x-reader-composer-open #react-root > div {
+    background: transparent !important;
+}
+
+html.x-reader-native.x-reader-composer-open #x-reader-panel {
+    /* Not visibility: hidden, which would empty the text the native cards are refreshed from. */
+    opacity: 0;
+    pointer-events: none;
+}

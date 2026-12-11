@@ -345,8 +345,9 @@ function startReader() {
 
     function publishNative() {
         if (!nativeMode) return;
-        const visible = !panel.hidden && !document.documentElement.classList.contains('x-reader-composer-open') &&
-            !/^\/notifications(?:\/|$)/.test(location.pathname);
+        const visible = !panel.hidden && !/^\/notifications(?:\/|$)/.test(location.pathname);
+        // X's composer, menus and their dialogs are shown over the native cards by the transparent page.
+        const overlay = document.documentElement.classList.contains('x-reader-composer-open');
         const posts = visible ? Array.from(grid.children)
             .filter(card => card.classList.contains('x-reader-card') && !card.classList.contains('x-reader-notification'))
             .map(card => {
@@ -355,7 +356,7 @@ function startReader() {
                 return { id: members[0]?.path || '', members };
             })
             .filter(card => card.id) : [];
-        const payload = JSON.stringify({ visible, status: loadStatus.textContent || '', timeline: timelineKey || '', posts });
+        const payload = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '', posts });
         if (payload === lastPayload) return;
         lastPayload = payload;
         ipcRenderer.send('reader:posts', payload);
@@ -377,7 +378,7 @@ function startReader() {
         if (nativeBottom) loadWhenNearBottom();
         else if (loading) finishLoading();
     });
-    ipcRenderer.on('reader:native-action', (_event, path, action) => {
+    ipcRenderer.on('reader:native-action', (_event, path, action, x, y, width, height) => {
         const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
             .find(element => element.dataset.xReaderPath === path);
         if (!copy) return;
@@ -388,11 +389,17 @@ function startReader() {
         }
         const control = copy.querySelector(`[data-x-reader-action="${CSS.escape(action)}"]`);
         if (!control) return;
+        // Menus are placed next to the native button, whose frame (in page coordinates) the app sends along.
+        nativeAnchor = Number.isFinite(x) ? {
+            isConnected: true,
+            getBoundingClientRect: () => new DOMRect(x, y, width, height)
+        } : null;
         const bounds = control.getBoundingClientRect();
         control.dispatchEvent(new MouseEvent('click', {
             bubbles: true, cancelable: true,
             clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2
         }));
+        nativeAnchor = null;
     });
 
     // Keep one screen of cards ready below the viewport; this also fills a screen that is not yet full.
@@ -632,6 +639,33 @@ function plainText(element) {
     return text.trim();
 }
 
+// A post's text as runs of [text, link]: mentions, hashtags and URLs keep their destination.
+function textRuns(element) {
+    if (!element) return [];
+    const runs = [];
+    const add = (text, href = null) => {
+        if (!text) return;
+        const last = runs[runs.length - 1];
+        if (last && last[1] === href) last[0] += text;
+        else runs.push([text, href]);
+    };
+    const walk = (node, href) => {
+        if (node.nodeType === Node.TEXT_NODE) add(node.data, href);
+        else if (node.nodeName === 'IMG') add(node.getAttribute('alt') || '', href);
+        else if (node.nodeName === 'BR') add('\n', href);
+        else {
+            const link = node.nodeName === 'A' && node.href ? node.href : href;
+            node.childNodes.forEach(child => walk(child, link));
+        }
+    };
+    walk(element, null);
+    if (runs.length) {
+        runs[0][0] = runs[0][0].replace(/^\s+/, '');
+        runs[runs.length - 1][0] = runs[runs.length - 1][0].replace(/\s+$/, '');
+    }
+    return runs.filter(run => run[0]);
+}
+
 // One post of a card, as plain data for the native cards.
 function nativePost(copy) {
     const names = Array.from(copy.querySelectorAll('[data-testid="User-Name"]'));
@@ -670,7 +704,8 @@ function nativePost(copy) {
         if (!control || action === 'more') continue;
         const testid = control.dataset.testid || '';
         actions[action] = {
-            count: control.innerText.trim(),
+            // X briefly keeps the old and the new number while a count changes.
+            count: control.innerText.trim().split('\n')[0].trim(),
             active: ['unlike', 'unretweet', 'removeBookmark'].includes(testid)
         };
     }
@@ -690,6 +725,7 @@ function nativePost(copy) {
         author: author(names[0]),
         avatar: avatar(copy),
         text: plainText(main),
+        runs: textRuns(main),
         note,
         showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
         photos: own('[data-testid="tweetPhoto"]').filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]'))
@@ -707,6 +743,8 @@ function nativePost(copy) {
 
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
+// While a native card's button is being forwarded: where its menu should appear.
+let nativeAnchor = null;
 
 // X anchors a post's menu to the original button, hidden under the cards, in page coordinates that move whenever
 // X's page scrolls. Once it renders it is pinned next to the card's button instead (kept on screen), and held
@@ -821,6 +859,7 @@ function makeCard(entry) {
         const path = member.path;
         const openPost = () => ipcRenderer.send('reader:open-post', path);
         const control = event.target.closest('[data-x-reader-action]');
+        const anchor = nativeAnchor || control;
         const action = control?.dataset.xReaderAction;
         if (!action) return openPost();
 
@@ -831,7 +870,7 @@ function makeCard(entry) {
             if (menuActions.includes(action)) {
                 menuOpenedAt = Date.now();
                 document.documentElement.classList.add('x-reader-composer-open');
-                placeMenu(control);
+                placeMenu(anchor);
             }
         };
         const source = member.source.deref();
