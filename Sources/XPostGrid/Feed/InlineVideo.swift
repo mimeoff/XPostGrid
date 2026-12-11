@@ -1,4 +1,5 @@
 import AVKit
+import Combine
 import SwiftUI
 
 /// A post's video in the card. Videos start on a click with the system player's controls; animated GIFs play
@@ -8,6 +9,8 @@ struct InlineVideo: View {
     let openPost: () -> Void
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
+    @State private var playing = false
+    @State private var hovering = false
 
     private var isGIF: Bool { media.gif ?? false }
     private var file: URL? { media.src.flatMap(URL.init(string:)) }
@@ -19,16 +22,31 @@ struct InlineVideo: View {
                     PlayerView(player: player, controls: !isGIF)
                         .clipShape(.rect(cornerRadius: 10))
                 } else if !isGIF {
-                    Image(systemName: "play.fill")
-                        .font(.title2)
-                        .padding(16)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                    playButton("play.fill")
                 }
             }
-            // A click on the video plays or pauses it instead of opening the post like the rest of the card. While
-            // it plays, the player view itself toggles (so its own controls keep their clicks); this only keeps
-            // that click from reaching the card.
-            .cardControl { if player == nil, !isGIF { start() } }
+            // Once started, the middle button shows a pause while the pointer is over a playing video and stays up
+            // to resume while it is paused. It only shows what a click does: the click goes to the video's own
+            // gesture.
+            .overlay {
+                if player != nil, !isGIF, !playing || hovering {
+                    playButton(playing ? "pause.fill" : "play.fill")
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.15), value: playing)
+            .animation(.easeInOut(duration: 0.15), value: hovering)
+            .onHover { hovering = $0 }
+            .onReceive(player?.publisher(for: \.rate).eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) {
+                playing = $0 != 0
+            }
+            // A click on the video plays or pauses it instead of opening the post like the rest of the card. The
+            // click reaches this gesture, not the player view under it.
+            .cardControl {
+                guard !isGIF else { return }
+                if let player { PlayerView.togglePlayback(player) } else { start() }
+            }
             .help(isGIF ? "" : player == nil ? (file == nil ? L("打开帖子播放", "Open the post to play") : L("播放", "Play"))
                   : L("点按暂停或继续播放", "Click to pause or resume"))
             // The player's own full-screen button does nothing inside the SwiftUI card, so this one opens the
@@ -57,6 +75,14 @@ struct InlineVideo: View {
             .onAppear { if isGIF { start() } }
             .onDisappear(perform: stop)
             .onChange(of: media.src) { if isGIF, player == nil { start() } }
+    }
+
+    private func playButton(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.title2)
+            .frame(width: 24, height: 24)
+            .padding(16)
+            .glassEffect(.regular.interactive(), in: .circle)
     }
 
     private func start() {
@@ -94,6 +120,7 @@ struct InlineVideo: View {
         player?.pause()
         looper = nil
         player = nil
+        playing = false
     }
 }
 
@@ -101,25 +128,18 @@ struct PlayerView: NSViewRepresentable {
     let player: AVPlayer
     let controls: Bool
 
-    /// Plays or pauses on a click on the picture; clicks on the floating controls go to the controls as before.
-    final class ClickToggleView: AVPlayerView {
-        var toggles = true
-
-        override func mouseDown(with event: NSEvent) {
-            guard toggles, let player else { return super.mouseDown(with: event) }
-            if event.clickCount > 1 { return super.mouseDown(with: event) }
-            if player.rate == 0 {
-                if let item = player.currentItem, item.currentTime() >= item.duration { player.seek(to: .zero) }
-                player.play()
-            } else {
-                player.pause()
-            }
+    /// Pauses a playing video, or plays a paused one, from the start again once it has ended.
+    static func togglePlayback(_ player: AVPlayer) {
+        if player.rate == 0 {
+            if let item = player.currentItem, item.currentTime() >= item.duration { player.seek(to: .zero) }
+            player.play()
+        } else {
+            player.pause()
         }
     }
 
     func makeNSView(context: Context) -> AVPlayerView {
-        let view = ClickToggleView()
-        view.toggles = controls
+        let view = AVPlayerView()
         view.player = player
         // A slim bar along the bottom edge: the floating panel covers most of a video this small.
         view.controlsStyle = controls ? .inline : .none
