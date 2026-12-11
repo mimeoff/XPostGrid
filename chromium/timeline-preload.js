@@ -29,6 +29,8 @@ function startReader() {
     // Card count at the last automatic fill, so an exhausted timeline is not retried endlessly.
     let autoFillCount = -1;
     const cards = new Map();
+    // Every post path in a card, mapped to its card's entry; a conversation thread shares one entry.
+    const postGroups = new Map();
     const toolbarControls = new Map();
     const studioRows = new Set();
     let nativeStudioClick = false;
@@ -206,6 +208,7 @@ function startReader() {
             finishLoading();
             cardSizes.disconnect();
             cards.clear();
+            postGroups.clear();
             autoFillCount = -1;
             grid.replaceChildren();
             panel.scrollTop = 0;
@@ -215,29 +218,59 @@ function startReader() {
             const panelId = activeTab?.getAttribute('aria-controls');
             const activePanel = (panelId && document.getElementById(panelId)) || primary;
             const selector = notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
+            // The previous post in X's order, so a reply drawn as connected to it joins the same card.
+            let previous;
             for (const node of activePanel.querySelectorAll(selector)) {
                 const notification = node.matches('[data-testid="notification"]');
                 if (!notification && notifications && node.closest('[data-testid="notification"]')) continue;
                 const key = notification ? notificationKey(node) : postPath(node);
-                if (!key) continue;
-                const existing = cards.get(key);
-                if (existing) {
-                    if (existing.source.deref() !== node || dirtyCards.has(node)) {
-                        if (notification) displayNotification(existing.card, node);
-                        else displayPost(existing.card, node);
-                        existing.source = new WeakRef(node);
+                if (!key) {
+                    previous = undefined;
+                    continue;
+                }
+                if (notification) {
+                    previous = undefined;
+                    const existing = cards.get(key);
+                    if (existing) {
+                        if (existing.source.deref() !== node || dirtyCards.has(node)) {
+                            displayNotification(existing.card, node);
+                            existing.source = new WeakRef(node);
+                        }
+                    } else {
+                        const entry = { source: new WeakRef(node) };
+                        entry.card = makeNotificationCard(node, key, () => entry.source.deref(), () => {
+                            enabled = false;
+                            scheduleSync();
+                        });
+                        cards.set(key, entry);
+                        grid.append(entry.card);
+                        cardSizes.observe(entry.card, { box: 'border-box' });
                     }
-                } else {
-                    const entry = { source: new WeakRef(node) };
-                    const source = () => entry.source.deref();
-                    entry.card = notification ? makeNotificationCard(node, key, source, () => {
-                        enabled = false;
-                        scheduleSync();
-                    }) : makeCard(node, key, source);
+                    dirtyCards.delete(node);
+                    continue;
+                }
+
+                const links = threadLinks(node);
+                let entry = postGroups.get(key);
+                if (!entry && links.up && previous?.down) entry = previous.entry;
+                if (!entry) {
+                    entry = { members: [] };
+                    entry.card = makeCard(entry);
                     cards.set(key, entry);
                     grid.append(entry.card);
                     cardSizes.observe(entry.card, { box: 'border-box' });
                 }
+                let member = entry.members.find(item => item.path === key);
+                if (!member) {
+                    member = { path: key, source: new WeakRef(node) };
+                    entry.members.push(member);
+                    postGroups.set(key, entry);
+                    displayMember(entry, member, node);
+                } else if (member.source.deref() !== node || dirtyCards.has(node)) {
+                    member.source = new WeakRef(node);
+                    displayMember(entry, member, node);
+                }
+                previous = { entry, down: links.down };
                 dirtyCards.delete(node);
             }
         }
@@ -510,19 +543,54 @@ function actionControls(article) {
     return controls;
 }
 
-function makeCard(article, path, sourceArticle) {
+// X draws a thread as a 2px line in the avatar column: below the avatar of a post continued by the next one,
+// above the avatar of a post continuing the previous one (nested a few levels inside the column).
+const threadLinkCache = new WeakMap();
+
+function threadLinks(article) {
+    const cached = threadLinkCache.get(article);
+    if (cached) return cached;
+    const avatar = article.querySelector('[data-testid="Tweet-User-Avatar"]');
+    const bounds = avatar?.getBoundingClientRect();
+    if (!bounds?.width) return {};
+    let column = avatar;
+    for (let level = 0; level < 3 && column.parentElement && column.parentElement !== article; level++) {
+        column = column.parentElement;
+    }
+    const center = (bounds.left + bounds.right) / 2;
+    const links = {};
+    for (const line of column.querySelectorAll('div')) {
+        if (avatar.contains(line)) continue;
+        const box = line.getBoundingClientRect();
+        if (box.width < 1 || box.width > 3 || box.height < 4 || Math.abs((box.left + box.right) / 2 - center) > 3) continue;
+        if (box.bottom <= bounds.top + 1) links.up = true;
+        else if (box.top >= bounds.bottom - 1) links.down = true;
+    }
+    threadLinkCache.set(article, links);
+    return links;
+}
+
+// A card holds one post, or every post of a conversation thread stacked in X's order.
+function makeCard(entry) {
     const card = document.createElement('div');
     card.className = 'x-reader-card';
     card.tabIndex = 0;
     card.setAttribute('role', 'group');
-    const openPost = () => ipcRenderer.send('reader:open-post', path);
 
     card.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
 
+        // Post copies ignore pointer events, so find the clicked post by position.
+        const member = entry.members.find(item => {
+            const bounds = item.copy?.getBoundingClientRect();
+            return bounds && event.clientY >= bounds.top && event.clientY < bounds.bottom;
+        }) || entry.members[0];
+        if (!member) return;
+        const path = member.path;
+        const openPost = () => ipcRenderer.send('reader:open-post', path);
         const action = event.target.closest('[data-x-reader-action]')?.dataset.xReaderAction;
-        const source = action && sourceArticle();
+        const source = action && member.source.deref();
         if (!source?.isConnected || postPath(source) !== path) return openPost();
 
         const original = actionControls(source)[action];
@@ -538,12 +606,11 @@ function makeCard(article, path, sourceArticle) {
         original.click();
     }, true);
     card.addEventListener('keydown', event => {
-        if (event.target === card && event.key === 'Enter') {
+        if (event.target === card && event.key === 'Enter' && entry.members[0]) {
             event.preventDefault();
-            openPost();
+            ipcRenderer.send('reader:open-post', entry.members[0].path);
         }
     });
-    displayPost(card, article);
     return card;
 }
 
@@ -601,17 +668,25 @@ function displayNotification(card, node) {
     card.replaceChildren(copy);
 }
 
-function displayPost(card, article) {
+function displayMember(entry, member, article) {
     const copy = copyCardContent(article);
+    copy.dataset.xReaderPath = member.path;
     for (const [action, control] of Object.entries(actionControls(copy))) {
         if (!control) continue;
         control.dataset.xReaderAction = action;
         control.tabIndex = 0;
     }
-    const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
-    card.setAttribute('aria-label', author ? `打开 ${author} 的原帖` : '打开原帖');
-    card.replaceChildren(copy);
-    translateCard(card);
+    if (member.copy?.parentElement === entry.card) member.copy.replaceWith(copy);
+    else entry.card.append(copy);
+    member.copy = copy;
+    if (member === entry.members[0]) {
+        const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
+        const label = author ? `打开 ${author} 的原帖` : '打开原帖';
+        entry.card.setAttribute('aria-label', entry.members.length > 1 ? label + '（对话串）' : label);
+    } else {
+        entry.card.setAttribute('aria-label', (entry.card.getAttribute('aria-label') || '打开原帖').replace(/（对话串）$/, '') + '（对话串）');
+    }
+    translateCard(entry.card);
 }
 
 // Foreign-language post text is replaced in the card copy with a Google translation; X's page is untouched.
