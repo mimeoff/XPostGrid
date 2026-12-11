@@ -1002,14 +1002,17 @@ function displayMember(entry, member, article) {
     translateCard(entry.card);
 }
 
-// Foreign-language post text in a card copy is shown in Chinese: Apple's on-device translation in the native app,
-// Google in Electron. The note under it switches between translation and original. X's page is untouched.
+// Post text in another language than the system's (globalThis.readerTranslationTarget, set by the app) is shown
+// translated, by Apple's on-device translation or Google. The note under it switches between translation and
+// original. X's page is untouched.
 const translationCache = new Map(); // original text -> { text, provider } | null while pending | false for none
 const translationQueue = [];
 const translationAttempts = new Map();
 const showingOriginal = new Set(); // original texts the reader switched back to
 const translatedElements = new WeakMap(); // post text element -> { original, nodes, result, language }
 const languageNames = new Intl.DisplayNames(['zh-Hans'], { type: 'language' });
+const translationTarget = String(globalThis.readerTranslationTarget || 'zh-Hans');
+const targetBase = translationTarget.split('-')[0].toLowerCase();
 
 // X's language tag as a Chinese name, e.g. "en" -> "英语"; "in" and "iw" are X's legacy tags.
 function languageName(tag) {
@@ -1024,20 +1027,26 @@ let activeTranslations = 0;
 // Back-off per language, so one language failing (e.g. Google rate limiting) does not hold up the others.
 const translationPausedUntil = new Map();
 
-function needsTranslation(element) {
+// X's language tag for a post's text. X sometimes tags Chinese as Japanese or Korean: Han characters without kana
+// or Hangul are taken as Chinese.
+function postLanguage(element) {
     const lang = (element.getAttribute('lang') || '').toLowerCase();
     const text = element.textContent;
-    if (!lang || /^(zh|und|zxx|art|q)/.test(lang) || translatedElements.has(element) || !text.trim()) return false;
-    // X sometimes tags Chinese as Japanese or Korean: Han characters without kana or Hangul are left as they are.
     if (/^(ja|ko)/.test(lang) && /\p{Script=Han}/u.test(text) &&
-        !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)) return false;
-    return true;
+        !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)) return 'zh';
+    return lang;
+}
+
+function needsTranslation(element) {
+    const lang = postLanguage(element);
+    if (!lang || /^(und|zxx|art|q)/.test(lang) || translatedElements.has(element) || !element.textContent.trim()) return false;
+    return lang.split('-')[0] !== targetBase;
 }
 
 function showTranslation(element, original, result) {
     if (translatedElements.has(element)) return;
     // Keep the original nodes so links, mentions and emoji come back when switching to the original.
-    translatedElements.set(element, { original, result, language: languageName(element.getAttribute('lang')),
+    translatedElements.set(element, { original, result, language: languageName(postLanguage(element)),
         nodes: [...element.childNodes].map(node => node.cloneNode(true)) });
     const note = document.createElement('div');
     note.className = 'x-reader-translated';
@@ -1055,7 +1064,7 @@ function renderTranslation(element) {
     else element.textContent = state.result.text;
     const source = `由 ${state.result.provider} 翻译${state.language ? `（${state.language}）` : ''}`;
     note.textContent = showOriginal ? `显示译文 · ${source}` : `${source} · 显示原文`;
-    note.title = showOriginal ? '显示中文译文' : '显示原文';
+    note.title = showOriginal ? '显示译文' : '显示原文';
 }
 
 function toggleTranslation(note) {
@@ -1076,7 +1085,7 @@ function translateCard(card) {
             showTranslation(element, original, cached);
         } else if (cached === undefined) {
             translationCache.set(original, null);
-            translationQueue.push({ original, lang: element.getAttribute('lang'), card });
+            translationQueue.push({ original, lang: postLanguage(element), card });
             pumpTranslations();
         }
     }

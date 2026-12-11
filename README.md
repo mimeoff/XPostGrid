@@ -15,7 +15,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 
 > XPostGrid is an unofficial client built by an individual and is not affiliated with X Corp. When X changes its website, some features may need updating to match.
 >
-> The app's interface is in Simplified Chinese, and post translation targets Simplified Chinese.
+> The app's interface is in Simplified Chinese. Posts are translated into your system language.
 
 ## Features
 
@@ -37,7 +37,9 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - The button in the top-right corner plays it full screen; when you leave full screen it keeps playing in the card.
 
 **Translation**
-- Posts in other languages can be translated into Simplified Chinese, with Apple's on-device translation first and Google Translate when Apple's cannot be used.
+- Posts in other languages are translated into your system language (the first language under System Settings → General → Language & Region), with Apple's on-device translation first and Google Translate when Apple's cannot be used. Posts already in that language are left as they are.
+- Simplified and Traditional Chinese are told apart: a Traditional Chinese system gets Traditional Chinese translations.
+- The note under a translated post switches between the translation and the original.
 
 **Back to the X website at any time**
 - One click switches between the cards and X's own page. Notifications, messages, bookmarks and lists use the X website directly.

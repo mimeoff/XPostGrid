@@ -71,6 +71,10 @@ final class ReaderModel: NSObject, ObservableObject {
             "\n@scope (.x-reader-analytics-page) {\n\(resourceText("embedded-content", "css"))}\n"
         controller.addUserScript(WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
+        // The page script leaves posts already in this language untranslated.
+        controller.addUserScript(WKUserScript(
+            source: "globalThis.readerTranslationTarget = \(jsStringLiteral(translator.target.tag));",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: resourceText("timeline", "js"), injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: styleScript(timelineCSS, id: "x-reader-style"), injectionTime: .atDocumentEnd,
