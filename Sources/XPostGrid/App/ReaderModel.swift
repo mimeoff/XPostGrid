@@ -214,6 +214,35 @@ final class ReaderModel: NSObject, ObservableObject {
         status = L("原帖加载失败，可以再点一次卡片", "The post failed to load; click the card to try again")
     }
 
+    // MARK: Appearance
+
+    private var themeSwitch = 0
+
+    /// Switches the app's appearance. A change of appearance makes X re-render its whole page, which keeps the page
+    /// from painting for a few seconds, so the web view keeps its old appearance until the reader has painted its
+    /// cards in the new theme; X follows afterwards.
+    func applyTheme(_ theme: Theme) {
+        themeSwitch += 1
+        let current = themeSwitch
+        webView.appearance = webView.effectiveAppearance
+        NSApp.appearance = theme.appearance
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        webView.callAsyncJavaScript("await globalThis.readerApplyTheme?.(theme)",
+                                    arguments: ["theme": dark ? "dark" : "light"], in: nil, in: readerWorld) { [weak self] _ in
+            self?.releaseWebAppearance(after: current)
+        }
+        // A hidden page may never paint, and a page without the reader never answers.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.releaseWebAppearance(after: current)
+        }
+    }
+
+    private func releaseWebAppearance(after themeSwitch: Int) {
+        guard self.themeSwitch == themeSwitch else { return }
+        webView.appearance = nil
+    }
+
     // MARK: Page bridge
 
     private func send(_ channel: String, _ args: [Any] = []) {

@@ -11,7 +11,7 @@ struct XPostGridApp: App {
             ContentView(model: model, theme: $theme)
                 .frame(minWidth: 770, minHeight: 500)
                 .onChange(of: theme, initial: true) { _, theme in
-                    NSApp.appearance = theme.appearance
+                    model.applyTheme(theme)
                 }
         }
         .defaultSize(width: 1440, height: 790)

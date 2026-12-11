@@ -33,38 +33,35 @@
 
 #x-reader-panel[hidden] { display: none; }
 
-@media (prefers-color-scheme: dark) {
-    #x-reader-panel {
-        --reader-bg: #0f151b;
-        --reader-card: #182128;
-        --reader-border: #2a3742;
-        --reader-text: #edf2f6;
-        --reader-accent: #36d6e8;
-        --glass-fill: rgba(30, 37, 48, .58);
-        --glass-fill-hover: rgba(38, 46, 60, .7);
-        --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .08) 32%,
-            rgba(255, 255, 255, .03) 64%, rgba(255, 255, 255, .2));
-        --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(255, 255, 255, .04);
-        --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -8px rgba(0, 0, 0, .55);
-        --glass-backdrop:
-            radial-gradient(60% 50% at 8% 0%, rgba(64, 112, 255, .22), transparent 70%),
-            radial-gradient(50% 45% at 100% 20%, rgba(176, 84, 255, .14), transparent 70%),
-            radial-gradient(55% 50% at 50% 100%, rgba(32, 196, 196, .12), transparent 70%),
-            #0a0f15;
-    }
+/* The theme comes from the root's data-reader-theme (see readerApplyTheme in timeline.js), not prefers-color-scheme. */
+:root[data-reader-theme="light"] #x-reader-panel { color-scheme: light; }
 
-    /* Each copy records X's theme when it was made, so cards copied before a theme switch still adapt. */
-    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"],
-    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
-        filter: invert(1) hue-rotate(180deg);
-    }
+:root[data-reader-theme="dark"] #x-reader-panel {
+    color-scheme: dark;
+    --reader-bg: #0f151b;
+    --reader-card: #182128;
+    --reader-border: #2a3742;
+    --reader-text: #edf2f6;
+    --reader-accent: #36d6e8;
+    --glass-fill: rgba(30, 37, 48, .58);
+    --glass-fill-hover: rgba(38, 46, 60, .7);
+    --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .08) 32%,
+        rgba(255, 255, 255, .03) 64%, rgba(255, 255, 255, .2));
+    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(255, 255, 255, .04);
+    --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -8px rgba(0, 0, 0, .55);
+    --glass-backdrop:
+        radial-gradient(60% 50% at 8% 0%, rgba(64, 112, 255, .22), transparent 70%),
+        radial-gradient(50% 45% at 100% 20%, rgba(176, 84, 255, .14), transparent 70%),
+        radial-gradient(55% 50% at 50% 100%, rgba(32, 196, 196, .12), transparent 70%),
+        #0a0f15;
 }
 
-@media (prefers-color-scheme: light) {
-    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"],
-    #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
-        filter: invert(1) hue-rotate(180deg);
-    }
+/* Each copy records the theme of its colours. One that does not match yet (until it is recoloured) is inverted. */
+:root[data-reader-theme="dark"] #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"],
+:root[data-reader-theme="dark"] #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="light"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *),
+:root[data-reader-theme="light"] #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"],
+:root[data-reader-theme="light"] #x-reader-panel .x-reader-card > .x-reader-card-content[data-source-theme="dark"] :is(img, video, [style*="background-image: url"]):not([style*="background-image: url"] *) {
+    filter: invert(1) hue-rotate(180deg);
 }
 
 /* Cards are at least as wide as X's phone layout (~380px); columns are added one at a time as the window widens,

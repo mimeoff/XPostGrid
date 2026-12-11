@@ -162,6 +162,8 @@ function startReader() {
         }
     }
 
+    let readerTheme = 'light';
+
     function sync() {
         document.documentElement.classList.toggle('x-reader-analytics-page',
             /^\/i\/(?:account_analytics|analytics)(?:\/|$)/.test(location.pathname));
@@ -300,6 +302,11 @@ function startReader() {
                 previous = { entry, down: links.down };
                 dirtyCards.delete(node);
             }
+        }
+        // Cards copied in the other theme are recoloured to the reader's theme right away: X follows a switch a few
+        // seconds later, and posts it no longer has on its page are never copied again.
+        for (const copy of grid.querySelectorAll(`.x-reader-card-content[data-source-theme]:not([data-source-theme="${readerTheme}"])`)) {
+            rethemeCopy(copy, readerTheme);
         }
         const nativeSurface = Array.from(document.querySelectorAll(
             '[role="dialog"], [role="menu"], [data-testid="Dropdown"]'
@@ -497,8 +504,25 @@ function startReader() {
     });
     bridge.on('reader:more-select', (_event, label) => openMore(label));
     bridge.on('reader:translation-ready', () => retryTranslations(grid));
+    // The reader's theme is kept on the root element instead of read from prefers-color-scheme: when the app's
+    // appearance changes, X re-renders its whole page and the page cannot paint for a few seconds, so the app first
+    // gives the reader the new theme through readerApplyTheme and only then lets X see the change.
     const scheme = matchMedia('(prefers-color-scheme: dark)');
-    scheme.addEventListener('change', scheduleSync);
+    const setReaderTheme = theme => {
+        readerTheme = theme;
+        document.documentElement.dataset.readerTheme = theme;
+    };
+    setReaderTheme(scheme.matches ? 'dark' : 'light');
+    scheme.addEventListener('change', () => {
+        setReaderTheme(scheme.matches ? 'dark' : 'light');
+        scheduleSync();
+    });
+    // Resolves once the cards have been painted in the new theme.
+    globalThis.readerApplyTheme = theme => {
+        setReaderTheme(theme === 'dark' ? 'dark' : 'light');
+        sync();
+        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    };
     new MutationObserver(scheduleSync).observe(document.documentElement, {
         attributes: true, attributeFilter: ['style', 'class']
     });
@@ -603,6 +627,37 @@ function topicLabel(tab) {
 
 function topicKey(tab) {
     return tab ? JSON.stringify([tab.getAttribute('href'), topicLabel(tab)]) : '';
+}
+
+// X's own colours in its light and dark themes, measured on its timeline, as pairs for each CSS property.
+const xThemeColors = {
+    color: [['rgb(15, 20, 25)', 'rgb(231, 233, 234)'], ['rgb(83, 100, 113)', 'rgb(113, 118, 123)']],
+    backgroundColor: [['rgb(255, 255, 255)', 'rgb(0, 0, 0)'], ['rgb(207, 217, 222)', 'rgb(51, 54, 57)'],
+        ['rgb(239, 243, 244)', 'rgb(32, 35, 39)']],
+    borderColor: [['rgb(207, 217, 222)', 'rgb(47, 51, 54)'], ['rgb(239, 243, 244)', 'rgb(47, 51, 54)'],
+        ['rgb(207, 217, 222)', 'rgb(51, 54, 57)']]
+};
+
+// Gives a card copied while X showed one theme the matching colours of the other, instead of the inverted fallback
+// (which is only right until X's page and the reader agree again).
+function rethemeCopy(copy, theme) {
+    const toDark = theme === 'dark';
+    const maps = Object.fromEntries(Object.entries(xThemeColors).map(([property, pairs]) =>
+        [property, new Map(pairs.map(([light, dark]) => toDark ? [light, dark] : [dark, light]))]));
+    for (const element of [copy, ...copy.querySelectorAll('*')]) {
+        if (element.matches('img, video, svg *')) continue;
+        const style = getComputedStyle(element);
+        const color = maps.color.get(style.color);
+        if (color) element.style.setProperty('color', color);
+        const background = maps.backgroundColor.get(style.backgroundColor);
+        if (background) element.style.setProperty('background-color', background);
+        if (parseFloat(style.borderTopWidth) || parseFloat(style.borderBottomWidth) ||
+            parseFloat(style.borderLeftWidth) || parseFloat(style.borderRightWidth)) {
+            const border = maps.borderColor.get(style.borderTopColor) || maps.borderColor.get(style.borderBottomColor);
+            if (border) element.style.setProperty('border-color', border);
+        }
+    }
+    copy.dataset.sourceTheme = theme;
 }
 
 function pageTheme() {
