@@ -1,0 +1,180 @@
+import SwiftUI
+
+/// The timeline as native cards in Liquid Glass, laid out in columns of at least 380pt like the web cards.
+struct NativeFeedView: View {
+    @ObservedObject var model: ReaderModel
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var layout = ColumnLayout()
+    /// Where the scrolling last changed direction; the toolbar hides or comes back once it has moved far enough.
+    @State private var scrollTurn: CGFloat = 0
+
+    /// Column sizes for the window's width: one full-width column on a narrow window, more columns of
+    /// 340–560pt as it widens, and on a very wide window the columns stop growing and sit in the middle.
+    private struct Grid {
+        let spacing: CGFloat
+        let count: Int
+        let columnWidth: CGFloat
+        let contentWidth: CGFloat
+
+        init(width: CGFloat) {
+            spacing = width < 720 ? 10 : 14
+            let minimum: CGFloat = 340
+            let maximum: CGFloat = 560
+            let available = max(0, width - spacing * 2)
+            let fitting = max(1, Int((available + spacing) / (minimum + spacing)))
+            count = min(fitting, 6)
+            let even = (available - spacing * CGFloat(count - 1)) / CGFloat(count)
+            columnWidth = count == 1 ? min(available, 680) : min(even, maximum)
+            contentWidth = columnWidth * CGFloat(count) + spacing * CGFloat(count - 1)
+        }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let grid = Grid(width: geometry.size.width)
+            let spacing = grid.spacing
+            let loadingFirstScreen = model.feed.posts.isEmpty && (!model.feed.status.isEmpty || model.startingUp)
+            ScrollView {
+                VStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: spacing) {
+                        if loadingFirstScreen {
+                            // Placeholder cards fill the first screen while X's first page loads.
+                            ForEach(0..<grid.count, id: \.self) { column in
+                                VStack(spacing: spacing) {
+                                    ForEach(0..<4, id: \.self) { row in
+                                        SkeletonCard(seed: column * 4 + row)
+                                    }
+                                }
+                                .frame(width: grid.columnWidth)
+                            }
+                        } else {
+                            ForEach(Array(columns(count: grid.count, width: grid.columnWidth).enumerated()),
+                                    id: \.offset) { _, cards in
+                                LazyVStack(spacing: spacing) {
+                                    ForEach(cards) { card in
+                                        FeedCardView(card: card, model: model)
+                                    }
+                                }
+                                .frame(width: grid.columnWidth)
+                            }
+                        }
+                    }
+                    .frame(width: grid.contentWidth)
+                    .frame(maxWidth: .infinity)
+                    .animation(.smooth(duration: 0.25), value: grid.count)
+                    if !model.feed.status.isEmpty, !loadingFirstScreen {
+                        Text(model.feed.status)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 8)
+                    }
+                }
+                .padding(spacing)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: [CGFloat].self) { geometry in
+                // The page keeps about a screen and a half of cards ready below. The content height is watched too,
+                // so the end being still in view after new cards arrived asks for more again.
+                let near = geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height
+                    <= geometry.containerSize.height * 1.5
+                return [near ? 1 : 0, (geometry.contentSize.height / 200).rounded()]
+            } action: { _, value in
+                model.nativeScrolled(nearBottom: value[0] == 1)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { old, new in
+                toolbarFollowsScroll(from: old, to: new)
+            }
+            .onChange(of: model.feed.timeline) {
+                model.setToolbarHidden(false)
+                position.scrollTo(edge: .top)
+            }
+        }
+        .background(backdrop)
+    }
+
+    /// Scrolling down hides the toolbar to give the cards the whole window; scrolling back up (or reaching the top)
+    /// brings it back. Small movements either way are ignored, so it does not flicker.
+    private func toolbarFollowsScroll(from old: CGFloat, to new: CGFloat) {
+        if new < 24 {
+            scrollTurn = new
+            model.setToolbarHidden(false)
+            return
+        }
+        let delta = new - old
+        if delta == 0 { return }
+        if Date().timeIntervalSince(model.toolbarChanged) < 0.5 {
+            scrollTurn = new
+            return
+        }
+        // A change of direction starts a new run.
+        if (delta > 0) != (old > scrollTurn) { scrollTurn = old }
+        if new - scrollTurn > 48 {
+            model.setToolbarHidden(true)
+        } else if scrollTurn - new > 48 {
+            model.setToolbarHidden(false)
+        }
+    }
+
+    /// Each card keeps the column it was first given (so a card, and a video playing in it, is never rebuilt
+    /// because others arrived); a new card goes to the column that is shortest so far, by an estimate of heights.
+    private func columns(count: Int, width: CGFloat) -> [[FeedCard]] {
+        layout.reset(count: count, timeline: model.feed.timeline)
+        var columns = Array(repeating: [FeedCard](), count: count)
+        var heights = Array(repeating: CGFloat(0), count: count)
+        for card in model.feed.posts {
+            let index = layout.column[card.id] ?? (heights.indices.min { heights[$0] < heights[$1] } ?? 0)
+            layout.column[card.id] = index
+            columns[index].append(card)
+            heights[index] += estimatedHeight(card, width: width) + 14
+        }
+        return columns
+    }
+
+    private func estimatedHeight(_ card: FeedCard, width: CGFloat) -> CGFloat {
+        let textWidth = max(120, width - 82)
+        return card.members.reduce(28) { total, post in
+            var height: CGFloat = 84
+            let lines = post.text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { lines, line in
+                lines + max(1, Int(ceil(CGFloat(line.count) * 15 / textWidth)))
+            }
+            height += CGFloat(lines) * 21
+            if let photo = post.photos.first { height += textWidth / max(0.5, min(2.5, photo.aspect)) + 8 }
+            if let video = post.video { height += textWidth / max(0.5, min(2.5, video.aspect)) + 8 }
+            if let link = post.link { height += (link.image == nil ? 0 : textWidth / max(1, link.aspect)) + 60 }
+            if post.quote != nil { height += 110 }
+            return total + height
+        }
+    }
+
+    /// A soft tint behind the glass, so it has something to pick up.
+    private var backdrop: some View {
+        let dark = colorScheme == .dark
+        return ZStack {
+            (dark ? Color(red: 0.04, green: 0.06, blue: 0.08) : Color(red: 0.93, green: 0.95, blue: 0.97))
+            RadialGradient(colors: [Color.blue.opacity(dark ? 0.28 : 0.22), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 700)
+            RadialGradient(colors: [Color.pink.opacity(dark ? 0.16 : 0.16), .clear],
+                           center: .topTrailing, startRadius: 0, endRadius: 600)
+            RadialGradient(colors: [Color.teal.opacity(dark ? 0.16 : 0.16), .clear],
+                           center: .bottom, startRadius: 0, endRadius: 700)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Remembers the column of each card until the number of columns or the timeline changes.
+final class ColumnLayout {
+    var column: [String: Int] = [:]
+    private var count = 0
+    private var timeline = ""
+
+    func reset(count: Int, timeline: String) {
+        guard count != self.count || timeline != self.timeline else { return }
+        self.count = count
+        self.timeline = timeline
+        column = [:]
+    }
+}

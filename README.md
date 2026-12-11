@@ -1,82 +1,92 @@
 # XPostGrid
 
-一个 macOS 上的 X（Twitter）阅读器：把时间线排成多列瀑布流卡片，一屏能看到更多帖子。
+**English** | [简体中文](README.zh-CN.md)
 
-XPostGrid 不使用 X 的 API，而是在应用里打开 X 网页、登录你自己的账号，再把时间线上的帖子读出来，重新绘制成卡片。点赞、转发、回复、菜单等操作仍然交给 X 网页本身完成。
+An X (Twitter) reader for macOS that lays your timeline out as a multi-column masonry grid of cards, so you see far more posts at once.
 
-> 本项目是个人开发的非官方客户端，与 X Corp. 没有任何关联。X 网页结构变化时，部分功能可能需要随之调整。
+XPostGrid does not use the X API. It opens the X website inside the app, where you sign in with your own account, reads the posts on your timeline and draws them again as cards. Likes, reposts, replies and menus are still carried out by the X website itself.
 
-## 功能
+> XPostGrid is an unofficial client built by an individual and is not affiliated with X Corp. When X changes its website, some features may need updating to match.
+>
+> The app's interface is in Simplified Chinese, and post translation targets Simplified Chinese.
 
-**卡片时间线**
-- 多列瀑布流，列数随窗口宽度自动调整：窄窗口单列，宽窗口最多 6 列，超宽时整体居中。
-- 同一串的连续帖子合并在一张卡片里显示。
-- 卡片里直接显示图片、视频、GIF、链接预览和引用帖。
-- 往下滚动时自动加载更多帖子；图片只在卡片出现在屏幕上时才加载，并缓存在内存里。
-- 首次打开时先显示卡片形状的占位，帖子到了再替换。
+## Features
 
-**原生界面（macOS 26 Liquid Glass）**
-- 卡片、工具栏、专题按钮都使用液态玻璃效果。
-- 顶部专题栏对应 X 的“为你推荐 / 正在关注”及各专题，放不下时可以横向滚动。
-- 往下滚动时隐藏工具栏，往上滚动时再显示。
-- 亮色、暗色、跟随系统三种外观。
+**Card timeline**
+- A masonry grid whose column count follows the window width: one column in a narrow window, up to six in a wide one, centred once the window is wider than that.
+- Consecutive posts in a thread are shown together in one card.
+- Images, videos, GIFs, link previews and quoted posts appear right in the card.
+- More posts load automatically as you scroll down. Images load only when their card comes on screen and are kept in a memory cache.
+- On first launch, card-shaped placeholders fill the screen until the posts arrive.
 
-**视频**
-- 卡片里点一下播放、再点暂停，底部是简洁的控制条。
-- 右上角按钮可以全屏播放，退出全屏后接着在卡片里播放。
+**Native interface (macOS 26 Liquid Glass)**
+- Cards, the toolbar and the topic buttons all use Liquid Glass.
+- The topic bar at the top mirrors X's "For you" / "Following" tabs and topics, and scrolls sideways when they do not all fit.
+- The toolbar hides while you scroll down and comes back when you scroll up.
+- Light, dark and follow-the-system appearances.
 
-**翻译**
-- 外语帖子可以翻译成简体中文：优先使用 Apple 设备端翻译，不可用时改用 Google 翻译。
+**Video**
+- Click a video in a card to play it and click again to pause, with a slim control bar along the bottom.
+- The button in the top-right corner plays it full screen; when you leave full screen it keeps playing in the card.
 
-**随时切回 X 网页**
-- 一键在卡片和 X 原网页之间切换；通知、私信、书签、列表等页面直接使用 X 网页。
-- 卡片也可以改用网页绘制（网页卡片模式），和原生卡片二选一。
+**Translation**
+- Posts in other languages can be translated into Simplified Chinese, with Apple's on-device translation first and Google Translate when Apple's cannot be used.
 
-## 快捷键
+**Back to the X website at any time**
+- One click switches between the cards and X's own page. Notifications, messages, bookmarks and lists use the X website directly.
+- Cards can also be drawn by the web page instead (web card mode), as an alternative to the native cards.
 
-| 快捷键 | 作用 |
+## Keyboard shortcuts
+
+| Shortcut | Action |
 |---|---|
-| ⌘R | 刷新 |
-| ⌘L | 在卡片和 X 原网页之间切换 |
-| ⌘\ | 显示 / 隐藏侧边栏 |
+| ⌘R | Refresh |
+| ⌘L | Switch between the cards and X's own page |
+| ⌘\ | Show or hide the sidebar |
 
-## 构建与运行
+## Build and run
 
-需要 macOS 26 和 Xcode 命令行工具（提供 `swiftc`）。
+Requires macOS 26 and the Xcode Command Line Tools (for `swiftc`).
 
 ```sh
 ./build.sh
 open build/XPostGrid.app
 ```
 
-`build.sh` 直接用 `swiftc` 编译 `Sources/XPostGrid/` 下的源码，生成 `build/XPostGrid.app` 并做本地临时签名，不需要 Xcode 工程。
+`build.sh` compiles every Swift file under `Sources/XPostGrid/` with `swiftc` directly, produces `build/XPostGrid.app` and signs it ad hoc for local use. No Xcode project is needed.
 
-首次启动后，点击工具栏里的“登录 X”登录自己的账号。
+On first launch, click "登录 X" (Sign in to X) in the toolbar and sign in with your own account.
 
-## 项目结构
+## Project layout
 
 ```
-Sources/XPostGrid/        原生 SwiftUI 应用
-  XPostGridApp.swift      应用入口、菜单与快捷键
-  Views.swift             窗口、侧边栏、工具栏与专题栏
-  NativeFeed.swift        原生卡片、瀑布流布局、图片与视频
-  ReaderModel.swift       应用状态，以及和 X 网页之间的通信
-  Bridge.swift            向网页注入脚本的桥接层
-  Translator.swift        Apple 设备端翻译与 Google 翻译
+Sources/XPostGrid/
+  App/                    App entry point, menus, shortcuts and app state
+    XPostGridApp.swift
+    ReaderModel.swift     App state and messaging with the X page
+    AppTypes.swift        Sidebar destinations, themes, topics
+  Views/                  Window, sidebar, topic bar and post sheet
+  Feed/                   Native cards: masonry layout, card content, images, video, placeholders
+  Web/
+    PageScripts.swift     Scripts and helpers injected into the X page
+  Translation/            Apple on-device translation and Google Translate
+  Debug/                  Debug-only page inspection (./build.sh --debug-probe)
 Resources/
-  timeline.js             注入 X 网页的脚本：读取帖子、组卡片、加载更多
-  timeline.css            网页卡片样式
-  embedded-content.css    嵌入页面的样式
-build.sh                  构建脚本
+  Info.plist              App bundle information
+  Page/
+    timeline.js           Script injected into X's page: reads posts, groups cards, loads more
+    timeline.css          Styles for the web cards
+    embedded-content.css  Styles for embedded pages
+build.sh                  Build script
 ```
 
-## 工作原理
+## How it works
 
-1. 应用在一个 WebView 里打开 `x.com` 并保持登录状态。
-2. 注入的 `timeline.js` 读取 X 时间线上的帖子：作者、正文、图片、视频、链接、引用帖和互动数，把它们整理成卡片数据交给应用。
-3. 应用用 SwiftUI 把这些数据画成卡片；滚动到接近底部时通知网页继续向下滚动，让 X 加载下一页。
-4. 在卡片上点赞、回复、打开菜单等操作，会转发给隐藏的 X 网页上对应的按钮执行，所以行为和在 X 网页上一致。
+1. The app opens `x.com` in a WebView and keeps you signed in.
+2. The injected `timeline.js` reads the posts on X's timeline (author, text, images, video, links, quoted posts and counts) and hands them to the app as card data.
+3. The app draws the cards with SwiftUI. Near the end of the cards it tells the page to scroll further, so X loads the next page.
+4. Liking, replying, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website.
 
-## 许可证
+## License
 
 [Apache License 2.0](LICENSE)
