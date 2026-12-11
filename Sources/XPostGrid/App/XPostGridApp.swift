@@ -18,23 +18,23 @@ struct XPostGridApp: App {
         .commands {
             SidebarCommands()
             CommandGroup(after: .sidebar) {
-                Button(model.sidebarVisible ? "隐藏侧边栏" : "显示侧边栏") {
+                Button(model.sidebarVisible ? L("隐藏侧边栏", "Hide Sidebar") : L("显示侧边栏", "Show Sidebar")) {
                     withAnimation(.smooth) { model.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("\\", modifiers: .command)
             }
-            CommandMenu("外观") {
-                Picker("外观", selection: $theme) {
-                    Text("亮色").tag(Theme.light)
-                    Text("暗色").tag(Theme.dark)
-                    Text("自动（跟随系统）").tag(Theme.system)
+            CommandMenu(L("外观", "Appearance")) {
+                Picker(L("外观", "Appearance"), selection: $theme) {
+                    Text(L("亮色", "Light")).tag(Theme.light)
+                    Text(L("暗色", "Dark")).tag(Theme.dark)
+                    Text(L("自动（跟随系统）", "Automatic (System)")).tag(Theme.system)
                 }
                 .pickerStyle(.inline)
             }
             CommandGroup(after: .toolbar) {
-                Button("刷新", action: model.reload)
+                Button(L("刷新", "Refresh"), action: model.reload)
                     .keyboardShortcut("r", modifiers: .command)
-                Button(model.cardsEnabled ? "显示 X 原网页" : "显示卡片", action: model.toggleLayout)
+                Button(model.cardsEnabled ? L("显示 X 原网页", "Show X Website") : L("显示卡片", "Show Cards"), action: model.toggleLayout)
                     .keyboardShortcut("l", modifiers: .command)
             }
         }

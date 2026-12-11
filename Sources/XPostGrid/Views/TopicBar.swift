@@ -58,7 +58,7 @@ struct TopicBar: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .fixedSize()
-                .help("全部专题")
+                .help(L("全部专题", "All topics"))
             }
         }
         .animation(.smooth(duration: 0.2), value: model.topics)
@@ -73,7 +73,7 @@ struct TopicBar: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .disabled(!enabled)
-        .help(symbol == "chevron.left" ? "向左滚动专题" : "向右滚动专题")
+        .help(symbol == "chevron.left" ? L("向左滚动专题", "Scroll topics left") : L("向右滚动专题", "Scroll topics right"))
     }
 
     /// Scrolls the row by most of its visible width.

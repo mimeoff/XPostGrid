@@ -32,6 +32,6 @@ struct SkeletonCard: View {
         .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true).delay(Double(seed % 3) * 0.15),
                    value: dim)
         .onAppear { dim = true }
-        .accessibilityLabel("正在加载")
+        .accessibilityLabel(L("正在加载", "Loading"))
     }
 }

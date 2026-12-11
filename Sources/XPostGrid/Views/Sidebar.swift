@@ -16,7 +16,7 @@ struct Sidebar: View {
                 }
             }
             if !model.moreItems.isEmpty {
-                Section("更多") {
+                Section(L("更多", "More")) {
                     ForEach(model.moreItems, id: \.self) { label in
                         Button { model.selectMore(label) } label: {
                             Label(label, systemImage: moreSymbol(label))
@@ -31,7 +31,7 @@ struct Sidebar: View {
         }
         .safeAreaInset(edge: .bottom) {
             Button(action: model.compose) {
-                Label("发帖", systemImage: "square.and.pencil")
+                Label(L("发帖", "Post"), systemImage: "square.and.pencil")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)

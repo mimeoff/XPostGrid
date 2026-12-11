@@ -46,7 +46,7 @@ struct PostSheet: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
-                .help(page.canGoBack ? "返回" : "关闭")
+                .help(page.canGoBack ? L("返回", "Back") : L("关闭", "Close"))
 
                 Text(page.title)
                     .font(.headline)
@@ -65,7 +65,7 @@ struct PostSheet: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
-                .help("在浏览器中打开")
+                .help(L("在浏览器中打开", "Open in Browser"))
 
                 Button(action: close) {
                     Image(systemName: "xmark")
@@ -76,7 +76,7 @@ struct PostSheet: View {
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
                 .keyboardShortcut(.cancelAction)
-                .help("关闭（Esc）")
+                .help(L("关闭（Esc）", "Close (Esc)"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -88,7 +88,7 @@ struct PostSheet: View {
 @MainActor
 final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var canGoBack = false
-    @Published private(set) var title = "帖子"
+    @Published private(set) var title = L("帖子", "Post")
     let webView: WKWebView
     private var onFailure: () -> Void = {}
     private var observations: [NSKeyValueObservation] = []
@@ -131,11 +131,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     /// A short title from the URL: a post, a profile (@name), or X.
     private static func title(for url: URL?) -> String {
         let parts = url?.pathComponents.filter { $0 != "/" } ?? []
-        if parts.count >= 3, parts[1] == "status" { return parts.count > 3 ? "帖子详情" : "帖子" }
+        if parts.count >= 3, parts[1] == "status" { return parts.count > 3 ? L("帖子详情", "Post Details") : L("帖子", "Post") }
         if parts.count == 1, !["home", "explore", "notifications", "messages", "search"].contains(parts[0]) {
             return "@" + parts[0]
         }
-        if parts.first == "search" { return "搜索" }
+        if parts.first == "search" { return L("搜索", "Search") }
         return "X"
     }
 

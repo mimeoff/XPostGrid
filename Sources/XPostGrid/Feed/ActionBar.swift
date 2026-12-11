@@ -6,16 +6,16 @@ struct ActionBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            button("reply", "bubble.left", "回复")
+            button("reply", "bubble.left", L("回复", "Reply"))
             Spacer(minLength: 4)
-            button("repost", "arrow.2.squarepath", "转帖", activeColor: .green)
+            button("repost", "arrow.2.squarepath", L("转帖", "Repost"), activeColor: .green)
             Spacer(minLength: 4)
-            button("like", "heart", "喜欢", activeSymbol: "heart.fill", activeColor: .pink)
+            button("like", "heart", L("喜欢", "Like"), activeSymbol: "heart.fill", activeColor: .pink)
             Spacer(minLength: 4)
-            button("analytics", "chart.bar", "查看")
+            button("analytics", "chart.bar", L("查看", "Views"))
             Spacer(minLength: 4)
-            button("bookmark", "bookmark", "书签", activeSymbol: "bookmark.fill", activeColor: .blue)
-            button("share", "square.and.arrow.up", "分享")
+            button("bookmark", "bookmark", L("书签", "Bookmark"), activeSymbol: "bookmark.fill", activeColor: .blue)
+            button("share", "square.and.arrow.up", L("分享", "Share"))
                 .padding(.leading, 10)
         }
         .padding(.top, 2)

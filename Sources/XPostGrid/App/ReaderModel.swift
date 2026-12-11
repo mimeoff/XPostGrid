@@ -71,9 +71,10 @@ final class ReaderModel: NSObject, ObservableObject {
             "\n@scope (.x-reader-analytics-page) {\n\(resourceText("embedded-content", "css"))}\n"
         controller.addUserScript(WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
-        // The page script leaves posts already in this language untranslated.
+        // The page script leaves posts already in this language untranslated, and shows its texts in the UI language.
         controller.addUserScript(WKUserScript(
-            source: "globalThis.readerTranslationTarget = \(jsStringLiteral(translator.target.tag));",
+            source: "globalThis.readerTranslationTarget = \(jsStringLiteral(translator.target.tag));"
+                + "globalThis.readerUILanguage = \(jsStringLiteral(UILanguage.code));",
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: resourceText("timeline", "js"), injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
@@ -96,7 +97,7 @@ final class ReaderModel: NSObject, ObservableObject {
         handler.model = self
         translator.requestDownload = { [weak self] configuration in
             self?.translationDownload = configuration
-            self?.status = "翻译需要先下载系统语言包，请在弹出的窗口中确认"
+            self?.status = L("翻译需要先下载系统语言包，请在弹出的窗口中确认", "Translation needs a system language pack first; confirm in the window that opened")
         }
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -135,7 +136,7 @@ final class ReaderModel: NSObject, ObservableObject {
 
     func reload() {
         retriedStartup = false
-        status = "正在重新加载 X 网页和脚本…"
+        status = L("正在重新加载 X 网页和脚本…", "Reloading the X website and scripts…")
         webView.reloadFromOrigin()
     }
 
@@ -161,7 +162,7 @@ final class ReaderModel: NSObject, ObservableObject {
         guard let configuration = translationDownload else { return }
         translationDownload = nil
         await translator.downloadFinished(configuration, installed: installed)
-        status = installed ? "" : "未下载系统语言包，改用 Google 翻译"
+        status = installed ? "" : L("未下载系统语言包，改用 Google 翻译", "Language pack not downloaded; using Google Translate")
         send("reader:translation-ready")
     }
 
@@ -210,7 +211,7 @@ final class ReaderModel: NSObject, ObservableObject {
 
     func postFailed() {
         post = nil
-        status = "原帖加载失败，可以再点一次卡片"
+        status = L("原帖加载失败，可以再点一次卡片", "The post failed to load; click the card to try again")
     }
 
     // MARK: Page bridge
@@ -242,13 +243,13 @@ final class ReaderModel: NSObject, ObservableObject {
             guard let labels = args.first as? [String], labels.count <= 40 else { return }
             moreItems = labels.filter { $0.count <= 160 }
         case "reader:native-nav-unavailable":
-            status = "此入口需要先登录 X，或在原网页中打开"
+            status = L("此入口需要先登录 X，或在原网页中打开", "Sign in to X first, or open this on the X website")
         case "reader:startup-stall":
             if retriedStartup {
-                status = "X 仍停在启动画面，可以点「刷新」重试"
+                status = L("X 仍停在启动画面，可以点「刷新」重试", "X is still on its start screen; click Refresh to try again")
             } else {
                 retriedStartup = true
-                status = "X 网页启动超时，正在重新加载…"
+                status = L("X 网页启动超时，正在重新加载…", "X took too long to start; reloading…")
                 webView.reloadFromOrigin()
             }
         case "reader:open-post":
@@ -383,7 +384,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        status = "X 网页加载失败 · \(error.localizedDescription)"
+        status = L("X 网页加载失败", "X failed to load") + " · \(error.localizedDescription)"
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -424,7 +425,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 680),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "X 网页窗口"
+        window.title = L("X 网页窗口", "X Window")
         window.contentView = popup
         window.center()
         window.makeKeyAndOrderFront(nil)

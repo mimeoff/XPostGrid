@@ -44,7 +44,7 @@ struct FeedPostView: View {
                 HStack(alignment: .firstTextBaseline) {
                     if let author = post.author { AuthorLine(author: author) }
                     Spacer(minLength: 4)
-                    ActionButton(post: post, model: model, action: "more", symbol: "ellipsis", label: "更多")
+                    ActionButton(post: post, model: model, action: "more", symbol: "ellipsis", label: L("更多", "More"))
                 }
                 if !post.text.isEmpty {
                     Text(post.attributedText)
@@ -59,7 +59,7 @@ struct FeedPostView: View {
                         .cardControl { model.cardAction(post.path, "translation") }
                 }
                 if post.showMore {
-                    Text("显示更多").font(.callout).foregroundStyle(.tint)
+                    Text(L("显示更多", "Show more")).font(.callout).foregroundStyle(.tint)
                 }
                 PhotoGrid(photos: post.photos)
                 if let video = post.video {

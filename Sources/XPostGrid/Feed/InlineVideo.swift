@@ -29,7 +29,8 @@ struct InlineVideo: View {
             // it plays, the player view itself toggles (so its own controls keep their clicks); this only keeps
             // that click from reaching the card.
             .cardControl { if player == nil, !isGIF { start() } }
-            .help(isGIF ? "" : player == nil ? (file == nil ? "打开帖子播放" : "播放") : "点按暂停或继续播放")
+            .help(isGIF ? "" : player == nil ? (file == nil ? L("打开帖子播放", "Open the post to play") : L("播放", "Play"))
+                  : L("点按暂停或继续播放", "Click to pause or resume"))
             // The player's own full-screen button does nothing inside the SwiftUI card, so this one opens the
             // video in a full-screen window of its own.
             .overlay(alignment: .topTrailing) {
@@ -40,7 +41,7 @@ struct InlineVideo: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                         .padding(8)
                         .cardControl { VideoFullScreen.shared.present(player) }
-                        .help("全屏播放")
+                        .help(L("全屏播放", "Play full screen"))
                 }
             }
             .overlay(alignment: .bottomLeading) {

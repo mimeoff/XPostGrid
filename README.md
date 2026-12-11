@@ -15,7 +15,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 
 > XPostGrid is an unofficial client built by an individual and is not affiliated with X Corp. When X changes its website, some features may need updating to match.
 >
-> The app's interface is in Simplified Chinese. Posts are translated into your system language.
+> The interface is shown in Chinese or English to match your system language, and posts are translated into your system language. Text that comes from X itself (topics, times, counts) follows the display language of your X account.
 
 ## Features
 

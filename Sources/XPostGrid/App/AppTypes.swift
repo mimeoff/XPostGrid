@@ -7,13 +7,13 @@ enum Destination: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .home: "首页"
-        case .explore: "探索"
-        case .notifications: "通知"
-        case .messages: "私信"
-        case .bookmarks: "书签"
-        case .lists: "列表"
-        case .profile: "个人资料"
+        case .home: L("首页", "Home")
+        case .explore: L("探索", "Explore")
+        case .notifications: L("通知", "Notifications")
+        case .messages: L("私信", "Messages")
+        case .bookmarks: L("书签", "Bookmarks")
+        case .lists: L("列表", "Lists")
+        case .profile: L("个人资料", "Profile")
         }
     }
 

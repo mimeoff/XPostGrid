@@ -1,6 +1,10 @@
 // Runs inside X's page in the app's WKWebView content world. The app injects globalThis.readerBridge first:
 // send/invoke/on for messages between this script and the app.
 const bridge = globalThis.readerBridge;
+// The interface language the app chose from the system language: 'zh' or 'en'.
+const uiChinese = (globalThis.readerUILanguage || 'zh') === 'zh';
+const L = (chinese, english) => uiChinese ? chinese : english;
+const threadSuffix = L('（对话串）', ' (thread)');
 
 const xOrigins = ['https://x.com', 'https://www.x.com'];
 if (xOrigins.includes(location.origin) && window === window.top) {
@@ -10,7 +14,7 @@ if (xOrigins.includes(location.origin) && window === window.top) {
 function startReader() {
     const panel = document.createElement('section');
     panel.id = 'x-reader-panel';
-    panel.setAttribute('aria-label', 'X 帖子卡片');
+    panel.setAttribute('aria-label', L('X 帖子卡片', 'X post cards'));
     panel.hidden = true;
 
     const grid = document.createElement('div');
@@ -305,7 +309,7 @@ function startReader() {
         const waitingForPosts = enabled && cards.size === 0 && waitLeft > 0;
         if (waitingForPosts && !waitingShown) {
             waitingShown = true;
-            loadStatus.textContent = notifications ? '正在加载通知…' : '正在加载帖子…';
+            loadStatus.textContent = notifications ? L('正在加载通知…', 'Loading notifications…') : L('正在加载帖子…', 'Loading posts…');
             clearTimeout(waitingTimer);
             waitingTimer = setTimeout(scheduleSync, waitLeft + 50);
         } else if (!waitingForPosts && waitingShown) {
@@ -449,7 +453,8 @@ function startReader() {
     function loadWhenNearBottom() {
         if (loading || panel.hidden || cards.size === 0 || !nearBottom()) return;
         loading = true;
-        loadStatus.textContent = location.pathname.startsWith('/notifications') ? '正在加载更多通知…' : '正在加载更多帖子…';
+        loadStatus.textContent = location.pathname.startsWith('/notifications')
+            ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
         advanceTimeline(5);
     }
 
@@ -533,17 +538,17 @@ function startReader() {
 const studioTitle = /^(creator studio|创作者工作室|創作者工作室)$/i;
 
 const studioGroups = [
-    ['节目', [
+    [L('节目', 'Programs'), [
         ['rewards', /^(原创内容奖励|原創內容獎勵|创作者收入分成|創作者收益分潤|original content rewards|creator revenue sharing|revenue sharing)$/i],
         ['subscriptions', /^(订阅|訂閱|创作者订阅|創作者訂閱|subscriptions|creator subscriptions)$/i]
     ]],
-    ['工具', [
+    [L('工具', 'Tools'), [
         ['live', /^(直播工作室|直播製作工具|live studio|live producer|media studio)$/i],
         ['analytics', /^(数据分析|數據分析|analytics)$/i],
         ['inspiration', /^(灵感|靈感|inspiration|inspirations)$/i],
         ['academy', /^(创作者学院|創作者學院|creator academy|creators academy)$/i]
     ]],
-    ['支持', [
+    [L('支持', 'Support'), [
         ['support', /^(联系支持|聯絡支援|contact support|get support)$/i],
         ['learn', /^(了解更多|進一步了解|瞭解更多|learn more)$/i]
     ]]
@@ -977,7 +982,7 @@ function makeNotificationCard(node, key, sourceNotification, showOriginal) {
 function displayNotification(card, node) {
     const copy = copyCardContent(node);
     copy.inert = true;
-    card.setAttribute('aria-label', node.innerText.trim().slice(0, 160) || '打开通知');
+    card.setAttribute('aria-label', node.innerText.trim().slice(0, 160) || L('打开通知', 'Open notification'));
     card.replaceChildren(copy);
 }
 
@@ -994,10 +999,11 @@ function displayMember(entry, member, article) {
     member.copy = copy;
     if (member === entry.members[0]) {
         const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
-        const label = author ? `打开 ${author} 的原帖` : '打开原帖';
-        entry.card.setAttribute('aria-label', entry.members.length > 1 ? label + '（对话串）' : label);
+        const label = author ? L(`打开 ${author} 的原帖`, `Open ${author}'s post`) : L('打开原帖', 'Open post');
+        entry.card.setAttribute('aria-label', entry.members.length > 1 ? label + threadSuffix : label);
     } else {
-        entry.card.setAttribute('aria-label', (entry.card.getAttribute('aria-label') || '打开原帖').replace(/（对话串）$/, '') + '（对话串）');
+        const label = entry.card.getAttribute('aria-label') || L('打开原帖', 'Open post');
+        entry.card.setAttribute('aria-label', (label.endsWith(threadSuffix) ? label.slice(0, -threadSuffix.length) : label) + threadSuffix);
     }
     translateCard(entry.card);
 }
@@ -1010,11 +1016,11 @@ const translationQueue = [];
 const translationAttempts = new Map();
 const showingOriginal = new Set(); // original texts the reader switched back to
 const translatedElements = new WeakMap(); // post text element -> { original, nodes, result, language }
-const languageNames = new Intl.DisplayNames(['zh-Hans'], { type: 'language' });
+const languageNames = new Intl.DisplayNames([uiChinese ? 'zh-Hans' : 'en'], { type: 'language' });
 const translationTarget = String(globalThis.readerTranslationTarget || 'zh-Hans');
 const targetBase = translationTarget.split('-')[0].toLowerCase();
 
-// X's language tag as a Chinese name, e.g. "en" -> "英语"; "in" and "iw" are X's legacy tags.
+// X's language tag as a name in the UI language, e.g. "en" -> "英语" or "English"; "in" and "iw" are X's legacy tags.
 function languageName(tag) {
     const code = ({ in: 'id', iw: 'he' })[tag?.toLowerCase()] || tag;
     try {
@@ -1062,9 +1068,13 @@ function renderTranslation(element) {
     const showOriginal = showingOriginal.has(state.original);
     if (showOriginal) element.replaceChildren(...state.nodes.map(node => node.cloneNode(true)));
     else element.textContent = state.result.text;
-    const source = `由 ${state.result.provider} 翻译${state.language ? `（${state.language}）` : ''}`;
-    note.textContent = showOriginal ? `显示译文 · ${source}` : `${source} · 显示原文`;
-    note.title = showOriginal ? '显示译文' : '显示原文';
+    const source = uiChinese
+        ? `由 ${state.result.provider} 翻译${state.language ? `（${state.language}）` : ''}`
+        : `Translated from ${state.language || 'another language'} by ${state.result.provider}`;
+    const showTranslated = L('显示译文', 'Show translation');
+    const showOriginalText = L('显示原文', 'Show original');
+    note.textContent = showOriginal ? `${showTranslated} · ${source}` : `${source} · ${showOriginalText}`;
+    note.title = showOriginal ? showTranslated : showOriginalText;
 }
 
 function toggleTranslation(note) {

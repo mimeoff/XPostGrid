@@ -79,34 +79,34 @@ struct ContentView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button(action: model.signIn) {
-                Label("登录 X", systemImage: "person.crop.circle.badge.plus")
+                Label(L("登录 X", "Sign in to X"), systemImage: "person.crop.circle.badge.plus")
             }
-            .help("登录 X")
+            .help(L("登录 X", "Sign in to X"))
             Button(action: model.reload) {
-                Label("刷新", systemImage: "arrow.clockwise")
+                Label(L("刷新", "Refresh"), systemImage: "arrow.clockwise")
             }
-            .help("刷新（⌘R）")
+            .help(L("刷新（⌘R）", "Refresh (⌘R)"))
             Button {
                 model.nativeCards.toggle()
             } label: {
-                Label(model.nativeCards ? "网页卡片" : "原生卡片",
+                Label(model.nativeCards ? L("网页卡片", "Web Cards") : L("原生卡片", "Native Cards"),
                       systemImage: model.nativeCards ? "globe" : "square.stack")
             }
-            .help(model.nativeCards ? "改用网页绘制的卡片" : "改用原生液态玻璃卡片")
+            .help(model.nativeCards ? L("改用网页绘制的卡片", "Use cards drawn by the web page") : L("改用原生液态玻璃卡片", "Use native Liquid Glass cards"))
             Button(action: model.toggleLayout) {
-                Label(model.cardsEnabled ? "原网页" : "卡片",
+                Label(model.cardsEnabled ? L("原网页", "X Website") : L("卡片", "Cards"),
                       systemImage: model.cardsEnabled ? "doc.richtext" : "square.grid.2x2")
             }
-            .help(model.cardsEnabled ? "显示 X 原网页" : "显示卡片")
+            .help(model.cardsEnabled ? L("显示 X 原网页", "Show the X website") : L("显示卡片", "Show cards"))
         }
         ToolbarItem(placement: .primaryAction) {
-            Picker("外观", selection: $theme) {
-                Image(systemName: "sun.max").help("亮色模式").tag(Theme.light)
-                Image(systemName: "moon").help("暗色模式").tag(Theme.dark)
-                Image(systemName: "circle.lefthalf.filled").help("自动（跟随系统）").tag(Theme.system)
+            Picker(L("外观", "Appearance"), selection: $theme) {
+                Image(systemName: "sun.max").help(L("亮色模式", "Light")).tag(Theme.light)
+                Image(systemName: "moon").help(L("暗色模式", "Dark")).tag(Theme.dark)
+                Image(systemName: "circle.lefthalf.filled").help(L("自动（跟随系统）", "Automatic (System)")).tag(Theme.system)
             }
             .pickerStyle(.segmented)
-            .help("界面外观")
+            .help(L("界面外观", "Appearance"))
         }
     }
 }
