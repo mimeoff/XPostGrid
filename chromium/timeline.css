@@ -1,0 +1,73 @@
+#x-reader-panel {
+    all: initial;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
+    padding: 24px;
+    color-scheme: light dark;
+    background: Canvas;
+    color: CanvasText;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#x-reader-panel[hidden] { display: none; }
+
+#x-reader-panel .x-reader-grid {
+    display: grid;
+    max-width: 1680px;
+    margin: 0 auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --x-reader-row: 4px;
+    --x-reader-gap: 14px;
+    grid-auto-rows: var(--x-reader-row);
+    grid-auto-flow: row dense;
+    column-gap: var(--x-reader-gap);
+}
+
+@media (min-width: 1020px) {
+    #x-reader-panel .x-reader-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1450px) {
+    #x-reader-panel .x-reader-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+#x-reader-panel .x-reader-card {
+    color: inherit;
+    font: inherit;
+    background: color-mix(in srgb, CanvasText 3%, Canvas);
+    border: 1px solid color-mix(in srgb, CanvasText 16%, Canvas);
+    border-radius: 14px;
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-card:hover,
+#x-reader-panel .x-reader-card:focus-visible {
+    border-color: Highlight;
+}
+
+#x-reader-panel .x-reader-card {
+    min-width: 0;
+    overflow: hidden;
+    align-self: start;
+    grid-row-end: span var(--x-reader-span, 1);
+}
+
+#x-reader-panel .x-reader-card > article {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    border-bottom: 0 !important;
+}
+
+#x-reader-panel .x-reader-load-status {
+    min-height: 20px;
+    margin: 12px 0 0;
+    color: GrayText;
+    font-size: 13px;
+    text-align: center;
+}

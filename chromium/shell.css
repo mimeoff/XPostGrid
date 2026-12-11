@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+header { display: grid; grid-template-columns: auto 1fr; height: 57px; border-bottom: 1px solid GrayText; }
+section { display: flex; align-items: center; gap: 8px; padding: 0 14px; }
+section:first-child { border-right: 1px solid GrayText; }
+strong { margin-right: 10px; }
+button { font: inherit; padding: 5px 9px; border: 1px solid GrayText; border-radius: 6px; cursor: pointer; }
+#status { color: GrayText; }
+.post-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: 16px;
+}
