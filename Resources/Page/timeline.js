@@ -348,10 +348,16 @@ function startReader() {
     let lastPayload = '';
     let publishTimer;
 
+    // Sends the cards at most once per interval, but always within it: waiting for the page to go quiet instead
+    // held the first posts back for many seconds, because translations, pictures and new copies keep changing it
+    // while X loads. Until the first screen is full every post is sent almost as soon as it is copied.
     function publishNativeSoon() {
-        if (!nativeMode) return;
-        clearTimeout(publishTimer);
-        publishTimer = setTimeout(publishNative, 120);
+        if (!nativeMode || publishTimer) return;
+        const firstScreen = cards.size < 12;
+        publishTimer = setTimeout(() => {
+            publishTimer = undefined;
+            publishNative();
+        }, firstScreen ? 50 : 150);
     }
 
     function publishNative() {

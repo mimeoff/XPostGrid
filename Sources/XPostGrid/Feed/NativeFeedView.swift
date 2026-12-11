@@ -52,9 +52,12 @@ struct NativeFeedView: View {
                                     LazyVStack(spacing: spacing) {
                                         ForEach(cards) { card in
                                             FeedCardView(card: card, model: model)
+                                                .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8)))
                                         }
                                     }
                                     .frame(width: grid.columnWidth)
+                                    // Each card fades in as it arrives instead of appearing all at once.
+                                    .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.3), value: cards.count)
                                 }
                             }
                             // The first cards fade in as the indicator fades out, rising slightly into place.
