@@ -492,6 +492,19 @@ struct InlineVideo: View {
             // that click from reaching the card.
             .cardControl { if player == nil, !isGIF { start() } }
             .help(isGIF ? "" : player == nil ? (file == nil ? "打开帖子播放" : "播放") : "点按暂停或继续播放")
+            // The player's own full-screen button does nothing inside the SwiftUI card, so this one opens the
+            // video in a full-screen window of its own.
+            .overlay(alignment: .topTrailing) {
+                if let player, !isGIF {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption.weight(.semibold))
+                        .padding(8)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .padding(8)
+                        .cardControl { VideoFullScreen.shared.present(player) }
+                        .help("全屏播放")
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 if isGIF {
                     Text("GIF")
@@ -573,7 +586,7 @@ struct PlayerView: NSViewRepresentable {
         view.controlsStyle = controls ? .inline : .none
         view.videoGravity = .resizeAspect
         view.allowsPictureInPicturePlayback = controls
-        view.showsFullScreenToggleButton = controls
+        view.showsFullScreenToggleButton = false
         return view
     }
 
@@ -589,5 +602,47 @@ extension View {
         contentShape(.rect)
             .highPriorityGesture(TapGesture().onEnded(action), including: enabled ? .all : .subviews)
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Plays a card's video full screen in a window of its own, sharing the card's player so playback carries on where
+/// it was. Leaving full screen (Esc or the green button) closes the window and the video keeps playing in the card.
+@MainActor
+final class VideoFullScreen: NSObject, NSWindowDelegate {
+    static let shared = VideoFullScreen()
+    private var window: NSWindow?
+
+    func present(_ player: AVPlayer) {
+        guard window == nil else { return }
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        view.showsFullScreenToggleButton = false
+        view.allowsPictureInPicturePlayback = true
+        let screen = NSApp.keyWindow?.screen ?? NSScreen.main
+        let window = NSWindow(contentRect: screen?.frame ?? NSRect(x: 0, y: 0, width: 1280, height: 720),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .black
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.contentView = view
+        window.delegate = self
+        self.window = window
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+        if player.rate == 0 { player.play() }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        (window?.contentView as? AVPlayerView)?.player = nil
+        window?.delegate = nil
+        window = nil
     }
 }
