@@ -20,6 +20,19 @@ window.addEventListener('DOMContentLoaded', () => {
     if (status) ipcRenderer.on('reader:status', (_event, text) => { status.textContent = text; });
     document.getElementById('close-post')?.addEventListener('click', () => ipcRenderer.send('reader:close-post'));
 
+    const sidebarToggle = document.querySelector('[data-sidebar-toggle]');
+    if (sidebarToggle) {
+        sidebarToggle.addEventListener('click', () => ipcRenderer.send('reader:sidebar-toggle'));
+        ipcRenderer.on('reader:sidebar', (_event, hidden) => {
+            document.body.classList.toggle('sidebar-hidden', hidden);
+            const label = hidden ? '显示侧边栏' : '隐藏侧边栏';
+            sidebarToggle.setAttribute('aria-label', label);
+            sidebarToggle.title = label + '（⌘\\）';
+            sidebarToggle.setAttribute('aria-expanded', String(!hidden));
+            sidebarToggle.firstElementChild.className = 'icon icon-sidebar-' + (hidden ? 'expand' : 'collapse');
+        });
+    }
+
     const themeButtons = Array.from(document.querySelectorAll('button[data-theme]'));
     for (const button of themeButtons) {
         button.addEventListener('click', () => ipcRenderer.send('reader:theme', button.dataset.theme));

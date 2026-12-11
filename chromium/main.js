@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme, net } = require('electron');
 const { join } = require('node:path');
 const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 
@@ -6,6 +6,21 @@ const home = 'https://x.com/home';
 const login = 'https://x.com/i/flow/login';
 const partition = 'persist:x-reader-chromium';
 const headerHeight = 58;
+
+// Google's web translation endpoint; returns null for text that is already Chinese or on failure.
+async function translateToChinese(text) {
+    const response = await net.fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: new URLSearchParams({ q: text }).toString(),
+        signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (typeof data?.[2] === 'string' && data[2].toLowerCase().startsWith('zh')) return null;
+    const translation = Array.isArray(data?.[0]) ? data[0].map(part => part?.[0] ?? '').join('') : '';
+    return translation.trim() ? translation : null;
+}
 const destinations = new Map([
     ['home', home],
     ['explore', 'https://x.com/explore'],
@@ -78,9 +93,16 @@ function createWindow() {
     let detail;
     window.contentView.addChildView(feed);
 
+    const sidebarFile = join(app.getPath('userData'), 'sidebar.json');
+    let sidebarHidden = false;
+    try {
+        sidebarHidden = JSON.parse(readFileSync(sidebarFile, 'utf8')).hidden === true;
+    } catch {
+        // Show the sidebar on first launch.
+    }
     const layout = () => {
         const [width, height] = window.getContentSize();
-        const sidebarWidth = width < 980 ? 68 : 188;
+        const sidebarWidth = sidebarHidden ? 0 : width < 980 ? 68 : 188;
         feed.setBounds({ x: sidebarWidth, y: headerHeight, width: width - sidebarWidth, height: height - headerHeight });
     };
     const updateStatus = (text) => {
@@ -120,6 +142,14 @@ function createWindow() {
     };
     const validFeed = event => event.sender === contents && event.senderFrame === contents.mainFrame &&
         isXPage(event.senderFrame?.url);
+    contents.ipc.handle('reader:translate', async (event, text) => {
+        if (!validFeed(event) || typeof text !== 'string' || !text.trim() || text.length > 5000) return null;
+        try {
+            return await translateToChinese(text);
+        } catch {
+            return null;
+        }
+    });
     contents.ipc.handle('reader:open-studio', (event, href) => {
         if (!validFeed(event)) return true;
         if (typeof href === 'string' && href.length <= 2000 && isXPage(href)) {
@@ -183,6 +213,30 @@ function createWindow() {
             contents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
         }
     });
+    const setSidebar = hidden => {
+        sidebarHidden = hidden;
+        layout();
+        if (!shell.isDestroyed()) shell.send('reader:sidebar', hidden);
+        try {
+            writeFileSync(sidebarFile + '.tmp', JSON.stringify({ hidden }));
+            renameSync(sidebarFile + '.tmp', sidebarFile);
+        } catch {
+            // The layout still changes for this session.
+        }
+    };
+    shell.ipc.on('reader:sidebar-toggle', event => {
+        if (event.senderFrame === shell.mainFrame) setSidebar(!sidebarHidden);
+    });
+    // ⌘\ toggles the sidebar whether the shell or the timeline has focus.
+    for (const target of [shell, contents]) {
+        target.on('before-input-event', (inputEvent, input) => {
+            const modifier = process.platform === 'darwin' ? input.meta : input.control;
+            if (input.type === 'keyDown' && modifier && !input.alt && !input.shift && input.code === 'Backslash') {
+                inputEvent.preventDefault();
+                setSidebar(!sidebarHidden);
+            }
+        });
+    }
     shell.ipc.on('reader:theme', (event, theme) => {
         if (event.senderFrame !== shell.mainFrame || !['dark', 'light'].includes(theme)) return;
         nativeTheme.themeSource = theme;
@@ -302,6 +356,7 @@ function createWindow() {
     window.loadFile(join(__dirname, 'index.html'))
         .then(() => {
             shell.send('reader:theme', nativeTheme.themeSource);
+            shell.send('reader:sidebar', sidebarHidden);
             return contents.loadURL(home);
         }).catch(() => {});
 }

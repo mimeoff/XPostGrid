@@ -593,6 +593,63 @@ function displayPost(card, article) {
     const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
     card.setAttribute('aria-label', author ? `打开 ${author} 的原帖` : '打开原帖');
     card.replaceChildren(copy);
+    translateCard(card);
+}
+
+// Foreign-language post text is replaced in the card copy with a Google translation; X's page is untouched.
+const translationCache = new Map();
+const translationQueue = [];
+let activeTranslations = 0;
+
+function needsTranslation(element) {
+    const lang = (element.getAttribute('lang') || '').toLowerCase();
+    return lang && !/^(zh|und|zxx|art|q)/.test(lang) && element.textContent.trim().length > 0;
+}
+
+function showTranslation(element, translation) {
+    element.textContent = translation;
+    element.setAttribute('lang', 'zh-CN');
+    const note = document.createElement('div');
+    note.className = 'x-reader-translated';
+    note.textContent = '由 Google 翻译';
+    element.after(note);
+}
+
+function translateCard(card) {
+    for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
+        if (!needsTranslation(element)) continue;
+        const original = element.textContent;
+        const cached = translationCache.get(original);
+        if (typeof cached === 'string') {
+            showTranslation(element, cached);
+        } else if (cached === undefined) {
+            translationCache.set(original, null);
+            translationQueue.push({ original, card });
+            pumpTranslations();
+        }
+    }
+}
+
+function pumpTranslations() {
+    while (activeTranslations < 2 && translationQueue.length) {
+        const { original, card } = translationQueue.shift();
+        activeTranslations++;
+        ipcRenderer.invoke('reader:translate', original).then(translation => {
+            if (typeof translation !== 'string' || !translation.trim()) {
+                translationCache.set(original, false);
+                return;
+            }
+            if (translationCache.size > 1000) translationCache.delete(translationCache.keys().next().value);
+            translationCache.set(original, translation);
+            if (!card.isConnected) return;
+            for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
+                if (element.textContent === original && needsTranslation(element)) showTranslation(element, translation);
+            }
+        }).catch(() => translationCache.delete(original)).finally(() => {
+            activeTranslations--;
+            pumpTranslations();
+        });
+    }
 }
 
 

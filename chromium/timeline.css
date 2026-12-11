@@ -124,3 +124,9 @@
 
 /* The studio toolbar sends clicks to these same X controls. */
 [data-x-reader-studio-row] { display: none !important; }
+
+#x-reader-panel .x-reader-translated {
+    margin-top: 4px;
+    font-size: 12px;
+    opacity: .6;
+}

@@ -93,6 +93,45 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     background: var(--surface);
     border-bottom: 1px solid var(--line);
 }
+.sidebar-toggle {
+    flex: none;
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    margin-left: -6px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+}
+.sidebar-toggle:hover { background: var(--hover); color: var(--foreground); }
+.sidebar-toggle .icon { width: 19px; height: 19px; }
+
+/* Hidden sidebar: the timeline takes the full width; status messages move into the toolbar row. */
+body.sidebar-hidden { --sidebar: 0px; }
+body.sidebar-hidden .sidebar { width: 0; padding: 0; border: 0; overflow: visible; }
+body.sidebar-hidden .sidebar > :not(.status) { display: none; }
+body.sidebar-hidden .status {
+    position: fixed;
+    top: 0;
+    left: 52px;
+    z-index: 1;
+    height: 58px;
+    max-width: 28vw;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+body.sidebar-hidden .status:empty { display: none; }
+
 .topics {
     display: flex;
     align-items: stretch;
@@ -163,6 +202,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .icon-grid { --icon: url("icons/layout-grid.svg"); }
 .icon-sun { --icon: url("icons/sun.svg"); }
 .icon-moon { --icon: url("icons/moon.svg"); }
+.icon-sidebar-collapse { --icon: url("icons/layout-sidebar-left-collapse.svg"); }
+.icon-sidebar-expand { --icon: url("icons/layout-sidebar-left-expand.svg"); }
 
 .post-header {
     display: flex;

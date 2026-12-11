@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="shell.css">
 </head>
 <body>
-    <aside class="sidebar" aria-label="X 导航">
+    <aside class="sidebar" id="sidebar" aria-label="X 导航">
         <strong class="wordmark">XPostGrid</strong>
         <nav class="x-nav" aria-label="X 功能">
             <button data-destination="home" title="首页" aria-label="首页" aria-current="page"><i class="icon icon-home"></i><span>首页</span></button>
@@ -23,6 +23,7 @@
         <p class="status" id="status" role="status"></p>
     </aside>
     <header class="toolbar">
+        <button class="sidebar-toggle" data-sidebar-toggle title="隐藏侧边栏（⌘\）" aria-label="隐藏侧边栏" aria-controls="sidebar" aria-expanded="true"><i class="icon icon-sidebar-collapse"></i></button>
         <nav class="topics" id="topics" aria-label="X 专题"></nav>
         <div class="utilities" aria-label="工具栏">
             <button data-destination="login" title="登录 X" aria-label="登录 X"><i class="icon icon-login"></i><span>登录 X</span></button>
