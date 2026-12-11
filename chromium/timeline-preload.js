@@ -1,7 +1,9 @@
-const { ipcRenderer } = require('electron');
+// Runs in Electron (preload with ipcRenderer) and in the native SwiftUI app (WKWebView content world,
+// where the app injects globalThis.readerBridge with the same send/invoke/on methods first).
+const ipcRenderer = globalThis.readerBridge ?? require('electron').ipcRenderer;
 
 const xOrigins = ['https://x.com', 'https://www.x.com'];
-if (xOrigins.includes(location.origin) && process.isMainFrame) {
+if (xOrigins.includes(location.origin) && window === window.top) {
     window.addEventListener('DOMContentLoaded', startReader, { once: true });
 }
 
@@ -28,6 +30,10 @@ function startReader() {
     let composerOverlay = false;
     // Card count at the last automatic fill, so an exhausted timeline is not retried endlessly.
     let autoFillCount = -1;
+    // While a newly opened timeline has no posts yet, the cards layer shows a loading line instead of X's page.
+    let timelineStarted = 0;
+    let waitingShown = false;
+    let waitingTimer;
     const cards = new Map();
     // Every post path in a card, mapped to its card's entry; a conversation thread shares one entry.
     const postGroups = new Map();
@@ -205,6 +211,7 @@ function startReader() {
         const nextKey = location.pathname + ':' + topicKey(activeTab);
         if (nextKey !== timelineKey) {
             timelineKey = nextKey;
+            timelineStarted = Date.now();
             finishLoading();
             cardSizes.disconnect();
             cards.clear();
@@ -278,7 +285,18 @@ function startReader() {
             '[role="dialog"], [role="menu"], [data-testid="Dropdown"]'
         )).some(element => !panel.contains(element) && element.getClientRects().length > 0 &&
             !(sidebarMenu && (element.contains(sidebarMenu) || sidebarMenu.contains(element))));
-        panel.hidden = !enabled || cards.size === 0 || nativeSurface;
+        const waitLeft = 10000 - (Date.now() - timelineStarted);
+        const waitingForPosts = enabled && cards.size === 0 && waitLeft > 0;
+        if (waitingForPosts && !waitingShown) {
+            waitingShown = true;
+            loadStatus.textContent = notifications ? '正在加载通知…' : '正在加载帖子…';
+            clearTimeout(waitingTimer);
+            waitingTimer = setTimeout(scheduleSync, waitLeft + 50);
+        } else if (!waitingForPosts && waitingShown) {
+            waitingShown = false;
+            if (!loading) loadStatus.textContent = '';
+        }
+        panel.hidden = !enabled || nativeSurface || (cards.size === 0 && !waitingForPosts);
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
         if (!loading && autoFillCount !== cards.size && nearBottom()) {
             autoFillCount = cards.size;
@@ -375,6 +393,7 @@ function startReader() {
         else ipcRenderer.send('reader:native-nav-unavailable');
     });
     ipcRenderer.on('reader:more-select', (_event, label) => openMore(label));
+    ipcRenderer.on('reader:translation-ready', () => retryTranslations(grid));
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     scheme.addEventListener('change', scheduleSync);
     new MutationObserver(scheduleSync).observe(document.documentElement, {
@@ -581,6 +600,12 @@ function makeCard(entry) {
         event.preventDefault();
         event.stopPropagation();
 
+        const translationNote = event.target.closest('.x-reader-translated');
+        if (translationNote) {
+            toggleTranslation(translationNote);
+            return;
+        }
+
         // Post copies ignore pointer events, so find the clicked post by position.
         const member = entry.members.find(item => {
             const bounds = item.copy?.getBoundingClientRect();
@@ -689,25 +714,56 @@ function displayMember(entry, member, article) {
     translateCard(entry.card);
 }
 
-// Foreign-language post text is replaced in the card copy with a Google translation; X's page is untouched.
-const translationCache = new Map();
+// Foreign-language post text in a card copy is shown in Chinese: Apple's on-device translation in the native app,
+// Google in Electron. The note under it switches between translation and original. X's page is untouched.
+const translationCache = new Map(); // original text -> { text, provider } | null while pending | false for none
 const translationQueue = [];
 const translationAttempts = new Map();
+const showingOriginal = new Set(); // original texts the reader switched back to
+const translatedElements = new WeakMap(); // post text element -> { original, nodes, result }
 let activeTranslations = 0;
-let translationPausedUntil = 0;
+// Back-off per language, so one language failing (e.g. Google rate limiting) does not hold up the others.
+const translationPausedUntil = new Map();
 
 function needsTranslation(element) {
     const lang = (element.getAttribute('lang') || '').toLowerCase();
-    return lang && !/^(zh|und|zxx|art|q)/.test(lang) && element.textContent.trim().length > 0;
+    const text = element.textContent;
+    if (!lang || /^(zh|und|zxx|art|q)/.test(lang) || translatedElements.has(element) || !text.trim()) return false;
+    // X sometimes tags Chinese as Japanese or Korean: Han characters without kana or Hangul are left as they are.
+    if (/^(ja|ko)/.test(lang) && /\p{Script=Han}/u.test(text) &&
+        !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)) return false;
+    return true;
 }
 
-function showTranslation(element, translation) {
-    element.textContent = translation;
-    element.setAttribute('lang', 'zh-CN');
+function showTranslation(element, original, result) {
+    if (translatedElements.has(element)) return;
+    // Keep the original nodes so links, mentions and emoji come back when switching to the original.
+    translatedElements.set(element, { original, result, nodes: [...element.childNodes].map(node => node.cloneNode(true)) });
     const note = document.createElement('div');
     note.className = 'x-reader-translated';
-    note.textContent = '由 Google 翻译';
+    note.setAttribute('role', 'button');
     element.after(note);
+    renderTranslation(element);
+}
+
+function renderTranslation(element) {
+    const state = translatedElements.get(element);
+    const note = element.nextElementSibling;
+    if (!state || !note?.classList.contains('x-reader-translated')) return;
+    const showOriginal = showingOriginal.has(state.original);
+    if (showOriginal) element.replaceChildren(...state.nodes.map(node => node.cloneNode(true)));
+    else element.textContent = state.result.text;
+    note.textContent = showOriginal ? `显示译文 · 由 ${state.result.provider} 翻译` : `由 ${state.result.provider} 翻译 · 显示原文`;
+    note.title = showOriginal ? '显示中文译文' : '显示原文';
+}
+
+function toggleTranslation(note) {
+    const element = note.previousElementSibling;
+    const state = element && translatedElements.get(element);
+    if (!state) return;
+    if (showingOriginal.has(state.original)) showingOriginal.delete(state.original);
+    else showingOriginal.add(state.original);
+    renderTranslation(element);
 }
 
 function translateCard(card) {
@@ -715,43 +771,58 @@ function translateCard(card) {
         if (!needsTranslation(element)) continue;
         const original = element.textContent;
         const cached = translationCache.get(original);
-        if (typeof cached === 'string') {
-            showTranslation(element, cached);
+        if (cached) {
+            showTranslation(element, original, cached);
         } else if (cached === undefined) {
             translationCache.set(original, null);
-            translationQueue.push({ original, card });
+            translationQueue.push({ original, lang: element.getAttribute('lang'), card });
             pumpTranslations();
         }
     }
 }
 
-function pumpTranslations() {
-    const wait = translationPausedUntil - Date.now();
-    if (wait > 0) {
-        setTimeout(pumpTranslations, wait);
-        return;
+// Called when a translation language becomes available (e.g. Apple's language pack finished downloading).
+function retryTranslations(root) {
+    for (const [original, value] of translationCache) {
+        if (value === false) translationCache.delete(original);
     }
+    translationAttempts.clear();
+    translationPausedUntil.clear();
+    for (const card of root.querySelectorAll('.x-reader-card')) translateCard(card);
+}
+
+let translationWake;
+
+function pumpTranslations() {
+    const now = Date.now();
+    const deferred = [];
     while (activeTranslations < 2 && translationQueue.length) {
         const item = translationQueue.shift();
-        const { original, card } = item;
+        if ((translationPausedUntil.get(item.lang) || 0) > now) {
+            deferred.push(item);
+            continue;
+        }
+        const { original, lang, card } = item;
         activeTranslations++;
-        ipcRenderer.invoke('reader:translate', original).then(translation => {
+        ipcRenderer.invoke('reader:translate', original, lang).then(value => {
             translationAttempts.delete(original);
-            if (typeof translation !== 'string' || !translation.trim()) {
+            // Electron answers with a string (Google); the native app with { text, provider }.
+            const result = typeof value === 'string' ? { text: value, provider: 'Google' } : value;
+            if (typeof result?.text !== 'string' || !result.text.trim()) {
                 translationCache.set(original, false);
                 return;
             }
             if (translationCache.size > 1000) translationCache.delete(translationCache.keys().next().value);
-            translationCache.set(original, translation);
+            translationCache.set(original, result);
             if (!card.isConnected) return;
             for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
-                if (element.textContent === original && needsTranslation(element)) showTranslation(element, translation);
+                if (element.textContent === original && needsTranslation(element)) showTranslation(element, original, result);
             }
         }).catch(() => {
             // Failed (e.g. rate limited): back off, then retry this text a few times before giving up.
             const attempts = (translationAttempts.get(original) || 0) + 1;
             translationAttempts.set(original, attempts);
-            translationPausedUntil = Math.max(translationPausedUntil, Date.now() + 15000 * attempts);
+            translationPausedUntil.set(lang, Math.max(translationPausedUntil.get(lang) || 0, Date.now() + 15000 * attempts));
             if (attempts < 4) translationQueue.push(item);
             else translationCache.set(original, false);
         }).finally(() => {
@@ -759,8 +830,14 @@ function pumpTranslations() {
             pumpTranslations();
         });
     }
+    translationQueue.unshift(...deferred);
+    // Wake up when the earliest paused language may continue.
+    const resume = Math.min(...translationQueue.map(item => translationPausedUntil.get(item.lang) || 0).filter(time => time > now));
+    if (Number.isFinite(resume)) {
+        clearTimeout(translationWake);
+        translationWake = setTimeout(pumpTranslations, resume - now + 50);
+    }
 }
-
 
 function copyCardContent(source) {
     const copy = source.cloneNode(true);

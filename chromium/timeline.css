@@ -120,9 +120,17 @@
 [data-x-reader-studio-row] { display: none !important; }
 
 #x-reader-panel .x-reader-translated {
+    display: inline-block;
     margin-top: 4px;
     font-size: 12px;
     opacity: .6;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-translated:hover {
+    opacity: 1;
+    color: var(--reader-accent);
 }
 
 /* While a reply/post composer is open its dialog appears above the cards. X's #layers lives inside a wrapper

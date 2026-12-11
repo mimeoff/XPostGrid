@@ -1,0 +1,447 @@
+import AppKit
+import SwiftUI
+import Translation
+import WebKit
+
+enum Destination: String, CaseIterable, Identifiable {
+    case home, explore, notifications, messages, bookmarks, lists, profile
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: "首页"
+        case .explore: "探索"
+        case .notifications: "通知"
+        case .messages: "私信"
+        case .bookmarks: "书签"
+        case .lists: "列表"
+        case .profile: "个人资料"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .explore: "magnifyingglass"
+        case .notifications: "bell"
+        case .messages: "envelope"
+        case .bookmarks: "bookmark"
+        case .lists: "list.bullet.rectangle"
+        case .profile: "person"
+        }
+    }
+
+    /// Profile has no fixed URL; the page clicks X's own profile link instead.
+    var url: URL? {
+        switch self {
+        case .home: URL(string: "https://x.com/home")
+        case .explore: URL(string: "https://x.com/explore")
+        case .notifications: URL(string: "https://x.com/notifications")
+        case .messages: URL(string: "https://x.com/messages")
+        case .bookmarks: URL(string: "https://x.com/i/bookmarks")
+        case .lists: URL(string: "https://x.com/i/lists")
+        case .profile: nil
+        }
+    }
+}
+
+enum Theme: String {
+    case light, dark
+}
+
+struct Topic: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let selected: Bool
+    let group: String?
+    let description: String?
+}
+
+struct PostRequest: Identifiable {
+    let id: String
+    let url: URL
+}
+
+@MainActor
+final class ReaderModel: NSObject, ObservableObject {
+    @Published private(set) var topics: [Topic] = []
+    @Published private(set) var moreItems: [String] = []
+    @Published private(set) var active: Destination? = .home
+    @Published private(set) var status = ""
+    @Published private(set) var cardsEnabled = true
+    @Published var post: PostRequest?
+    /// Set while the system should offer a translation language pack download.
+    @Published var translationDownload: TranslationSession.Configuration?
+    @Published var sidebarVisible: Bool {
+        didSet { UserDefaults.standard.set(sidebarVisible, forKey: "sidebarVisible") }
+    }
+
+    let feed: WKWebView
+    private let translator = PostTranslator()
+    private let handler = ScriptHandler()
+    private var urlObservation: NSKeyValueObservation?
+    private var retriedStartup = false
+    private var studioRequestUntil = Date.distantPast
+    private var studioClick: (id: String, expires: Date)?
+    private var popupWindows: [NSWindow] = []
+    private var studioCatchers: [StudioPopupCatcher] = []
+
+    static let home = URL(string: "https://x.com/home")!
+    static let login = URL(string: "https://x.com/i/flow/login")!
+    static let compose = URL(string: "https://x.com/compose/post")!
+
+    override init() {
+        sidebarVisible = UserDefaults.standard.object(forKey: "sidebarVisible") as? Bool ?? true
+
+        let controller = WKUserContentController()
+        let timelineCSS = resourceText("timeline", "css") +
+            "\n@scope (.x-reader-analytics-page) {\n\(resourceText("embedded-content", "css"))}\n"
+        controller.addUserScript(WKUserScript(source: bridgeScript, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: readerWorld))
+        controller.addUserScript(WKUserScript(source: resourceText("timeline-preload", "js"), injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: readerWorld))
+        controller.addUserScript(WKUserScript(source: styleScript(timelineCSS, id: "x-reader-style"), injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true, in: readerWorld))
+        controller.add(handler, contentWorld: readerWorld, name: "reader")
+        controller.addScriptMessageHandler(handler, contentWorld: readerWorld, name: "readerInvoke")
+
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.userContentController = controller
+        feed = WKWebView(frame: .zero, configuration: configuration)
+        feed.customUserAgent = safariUserAgent
+        feed.allowsBackForwardNavigationGestures = true
+        feed.isInspectable = true
+        super.init()
+
+        handler.model = self
+        translator.requestDownload = { [weak self] configuration in
+            self?.translationDownload = configuration
+            self?.status = "翻译需要先下载系统语言包，请在弹出的窗口中确认"
+        }
+        feed.navigationDelegate = self
+        feed.uiDelegate = self
+        urlObservation = feed.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.updateNavigation() }
+        }
+        feed.load(URLRequest(url: Self.home))
+        #if DEBUG_PROBE
+        DebugProbe.start(feed: feed)
+        #endif
+    }
+
+    // MARK: Shell actions
+
+    func go(_ destination: Destination) {
+        retriedStartup = false
+        if destination == .profile {
+            if isXURL(feed.url) { send("reader:native-nav") }
+            return
+        }
+        if let url = destination.url { feed.load(URLRequest(url: url)) }
+    }
+
+    func signIn() {
+        retriedStartup = false
+        feed.load(URLRequest(url: Self.login))
+    }
+
+    func compose() {
+        feed.load(URLRequest(url: Self.compose))
+    }
+
+    func reload() {
+        retriedStartup = false
+        status = "正在重新加载 X 网页和脚本…"
+        feed.reloadFromOrigin()
+    }
+
+    func toggleLayout() {
+        guard isXURL(feed.url) else { return }
+        cardsEnabled.toggle()
+        send("reader:toggle-layout")
+    }
+
+    func selectTopic(_ id: String) {
+        guard isXURL(feed.url) else { return }
+        if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
+        send("reader:topic-select", [id])
+    }
+
+    func selectMore(_ label: String) {
+        guard isXURL(feed.url) else { return }
+        send("reader:more-select", [label])
+    }
+
+    /// The language pack prompt closed; posts that waited for it are translated again.
+    func translationDownloadFinished(installed: Bool) async {
+        guard let configuration = translationDownload else { return }
+        translationDownload = nil
+        await translator.downloadFinished(configuration, installed: installed)
+        status = installed ? "" : "未下载系统语言包，改用 Google 翻译"
+        send("reader:translation-ready")
+    }
+
+    func postFailed() {
+        post = nil
+        status = "原帖加载失败，可以再点一次卡片"
+    }
+
+    // MARK: Page bridge
+
+    private func send(_ channel: String, _ args: [Any] = []) {
+        feed.callAsyncJavaScript("globalThis.readerBridge?.__emit(channel, args)",
+                                 arguments: ["channel": channel, "args": args], in: nil, in: readerWorld)
+    }
+
+    private func fromFeed(_ message: WKScriptMessage) -> Bool {
+        message.webView === feed && message.frameInfo.isMainFrame && isXURL(feed.url)
+    }
+
+    fileprivate func receive(_ message: WKScriptMessage) {
+        guard fromFeed(message), let body = message.body as? [String: Any],
+              let channel = body["channel"] as? String else { return }
+        let args = body["args"] as? [Any] ?? []
+
+        switch channel {
+        case "reader:topics":
+            guard let items = args.first as? [[String: Any]], items.count <= 80 else { return }
+            topics = items.compactMap { item in
+                guard let id = item["id"] as? String, id.count <= 1024,
+                      let label = item["label"] as? String, label.count <= 120 else { return nil }
+                return Topic(id: id, label: label, selected: (item["selected"] as? Bool) ?? false,
+                             group: item["group"] as? String, description: item["description"] as? String)
+            }
+        case "reader:more-items":
+            guard let labels = args.first as? [String], labels.count <= 40 else { return }
+            moreItems = labels.filter { $0.count <= 160 }
+        case "reader:native-nav-unavailable":
+            status = "此入口需要先登录 X，或在原网页中打开"
+        case "reader:startup-stall":
+            if retriedStartup {
+                status = "X 仍停在启动画面，可以点「刷新」重试"
+            } else {
+                retriedStartup = true
+                status = "X 网页启动超时，正在重新加载…"
+                feed.reloadFromOrigin()
+            }
+        case "reader:open-post":
+            guard let path = args.first as? String,
+                  path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
+                  post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
+            post = PostRequest(id: path, url: url)
+        case "reader:open-notification":
+            guard feed.url?.path.hasPrefix("/notifications") == true, let destination = args.first as? String,
+                  destination.count <= 2000, let url = URL(string: destination, relativeTo: Self.home)?.absoluteURL,
+                  url.host == "x.com", url.user == nil, url.password == nil else { return }
+            feed.load(URLRequest(url: url))
+        case "reader:studio-target":
+            guard args.count == 3, let id = args[0] as? String, let x = args[1] as? Int, let y = args[2] as? Int,
+                  let click = studioClick, click.id == id, click.expires > Date() else { return }
+            studioClick = nil
+            clickFeed(at: CGPoint(x: x, y: y))
+        default:
+            break
+        }
+    }
+
+    fileprivate func invoke(_ message: WKScriptMessage) async -> (Any?, String?) {
+        guard fromFeed(message), let body = message.body as? [String: Any],
+              let channel = body["channel"] as? String else { return ("", nil) }
+        let args = body["args"] as? [Any] ?? []
+
+        switch channel {
+        case "reader:translate":
+            guard let text = args.first as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.count <= 5000 else { return ("", nil) }
+            let language = args.count > 1 ? args[1] as? String : nil
+            do {
+                switch try await translator.translate(text, language: language) {
+                case .translated(let translation, let provider):
+                    return (["text": translation, "provider": provider], nil)
+                case .none:
+                    return ("", nil)
+                case .waitingForDownload:
+                    // Shown untranslated for now; "reader:translation-ready" retries it without a back-off.
+                    return ("", nil)
+                }
+            } catch {
+                #if DEBUG_PROBE
+                print("TRANSLATE-ERROR", language ?? "-", error)
+                fflush(stdout)
+                #endif
+                return (nil, "translation failed: \(error)")
+            }
+        case "reader:open-studio":
+            if let href = args.first as? String, href.count <= 2000, let url = URL(string: href),
+               isXURL(url), url.path.hasPrefix("/i/") {
+                feed.load(URLRequest(url: url))
+                return (true, nil)
+            }
+            studioRequestUntil = Date().addingTimeInterval(4)
+            return (false, nil)
+        default:
+            return (nil, "unknown channel")
+        }
+    }
+
+    /// X only opens some creator studio tools for a trusted click, so send a real one to the web view.
+    private func clickFeed(at point: CGPoint) {
+        guard let window = feed.window, point.x >= 0, point.y >= 0,
+              point.x < feed.bounds.width, point.y < feed.bounds.height else { return }
+        let local = NSPoint(x: point.x, y: feed.isFlipped ? point.y : feed.bounds.height - point.y)
+        let location = feed.convert(local, to: nil)
+        window.makeFirstResponder(feed)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil,
+                                              eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                window.sendEvent(event)
+            }
+        }
+    }
+
+    private func updateNavigation() {
+        guard isXURL(feed.url), let path = feed.url?.path else {
+            active = nil
+            return
+        }
+        if path.hasPrefix("/notifications") {
+            active = .notifications
+        } else if path == "/i/chat" || path.hasPrefix("/messages") {
+            active = .messages
+        } else {
+            active = Destination.allCases.first { $0.url?.path == path }
+        }
+    }
+
+    fileprivate func studioPopupCaught(_ catcher: StudioPopupCatcher, url: URL) {
+        studioCatchers.removeAll { $0 === catcher }
+        studioRequestUntil = .distantPast
+        feed.load(URLRequest(url: url))
+    }
+
+    private static func isStudioPath(_ url: URL) -> Bool {
+        url.path.range(of: #"/(creator[-_]?studio|creator_hub|creators/studio)(/|$)"#,
+                       options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+// MARK: Navigation and popups
+
+extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        topics = []
+        updateNavigation()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        status = ""
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let error = error as NSError
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+        status = "X 网页加载失败 · \(error.localizedDescription)"
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let url = navigationAction.request.url
+        let studioRequested = Date() < studioRequestUntil
+
+        // Creator studio tools open as popups; show them in the main view instead.
+        if let url, isXURL(url), studioRequested || Self.isStudioPath(url) {
+            studioRequestUntil = .distantPast
+            feed.load(URLRequest(url: url))
+            return nil
+        }
+        if studioRequested, url == nil || url?.absoluteString == "about:blank" || url?.absoluteString == "" {
+            let catcher = StudioPopupCatcher(model: self, configuration: configuration)
+            studioCatchers.append(catcher)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak catcher] in
+                self?.studioCatchers.removeAll { $0 === catcher }
+            }
+            return catcher.webView
+        }
+        // Ordinary links to other sites open in the default browser.
+        if navigationAction.navigationType == .linkActivated, let url, !isXURL(url),
+           ["http", "https"].contains(url.scheme) {
+            NSWorkspace.shared.open(url)
+            return nil
+        }
+        guard url == nil || url?.scheme == "https" || url?.absoluteString == "about:blank" else { return nil }
+
+        // Sign-in flows (Google, Apple) need a real popup that shares the opener's session.
+        let popup = WKWebView(frame: .zero, configuration: configuration)
+        popup.customUserAgent = safariUserAgent
+        popup.uiDelegate = self
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 680),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "X 网页窗口"
+        window.contentView = popup
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        popupWindows = popupWindows.filter(\.isVisible) + [window]
+        return popup
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        for window in popupWindows where window.contentView === webView { window.close() }
+        popupWindows = popupWindows.filter(\.isVisible)
+    }
+}
+
+/// Receives the about:blank popup X opens for a studio tool and forwards its first real URL to the feed.
+@MainActor
+final class StudioPopupCatcher: NSObject, WKNavigationDelegate {
+    let webView: WKWebView
+    private weak var model: ReaderModel?
+
+    init(model: ReaderModel, configuration: WKWebViewConfiguration) {
+        self.model = model
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        webView.navigationDelegate = self
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url, isXURL(url) else {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        model?.studioPopupCaught(self, url: url)
+    }
+}
+
+/// WebKit retains its message handlers, so this forwards to the model without keeping it alive.
+final class ScriptHandler: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    weak var model: ReaderModel?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated { model?.receive(message) }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        MainActor.assumeIsolated {
+            guard let model else {
+                replyHandler(nil, "closed")
+                return
+            }
+            Task { @MainActor in
+                let (value, error) = await model.invoke(message)
+                replyHandler(value, error)
+            }
+        }
+    }
+}
