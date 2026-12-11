@@ -25,19 +25,163 @@ function startReader() {
     let loadTimer;
     let loading = false;
     const cards = new Map();
-    const dirtyArticles = new WeakSet();
+    const toolbarControls = new Map();
+    const studioRows = new Set();
+    let nativeStudioClick = false;
+    let lastTopics = '';
+    let moreRequest;
+    let sidebarMenu;
+    let triedMore = false;
+    let lastMore = '';
+    const dropdownSelector = '[role="menu"], [data-testid="Dropdown"]';
+    const dirtyCards = new WeakSet();
     const cardSizes = new ResizeObserver(positionCards);
 
+    function publishToolbar(entries) {
+        toolbarControls.clear();
+        const items = [];
+        for (const { control, row, ...item } of entries) {
+            if (!item.label || toolbarControls.has(item.id) || item.id.length > 1024) continue;
+            toolbarControls.set(item.id, control);
+            items.push(item);
+        }
+        const snapshot = JSON.stringify(items);
+        if (snapshot === lastTopics) return;
+        lastTopics = snapshot;
+        ipcRenderer.send('reader:topics', items);
+    }
+
+    function nativeDropdowns() {
+        return Array.from(document.querySelectorAll(dropdownSelector))
+            .filter(menu => !panel.contains(menu) && menu.getClientRects().length > 0);
+    }
+
+    function publishMore(labels) {
+        const snapshot = JSON.stringify(labels);
+        if (snapshot === lastMore) return;
+        lastMore = snapshot;
+        ipcRenderer.send('reader:more-items', labels);
+    }
+
+    function openMore(label) {
+        if (moreRequest || sidebarMenu) return;
+        const trigger = document.querySelector('[data-testid="AppTabBar_More_Menu"], [data-testid="AppTabBar_More_Menu_Button"]');
+        if (!trigger) {
+            if (label) ipcRenderer.send('reader:native-nav-unavailable');
+            return;
+        }
+
+        triedMore = true;
+        const request = { label, trigger, before: new Set(nativeDropdowns()) };
+        moreRequest = request;
+        trigger.click();
+        scheduleSync();
+        setTimeout(() => {
+            if (moreRequest !== request) return;
+            moreRequest = undefined;
+            if (label) ipcRenderer.send('reader:native-nav-unavailable');
+        }, 900);
+    }
+
+    function dismissMore(menu, trigger) {
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+        requestAnimationFrame(() => {
+            if (menu.isConnected && menu.getClientRects().length > 0 && trigger.isConnected) trigger.click();
+            menu.removeAttribute('data-x-reader-sidebar-menu');
+            if (sidebarMenu === menu) sidebarMenu = undefined;
+            scheduleSync();
+        });
+    }
+
+    function syncMore() {
+        const menus = nativeDropdowns();
+        if (!moreRequest) {
+            if (!triedMore && !menus.length && !document.querySelector('[role="dialog"]')) openMore();
+            return;
+        }
+
+        const request = moreRequest;
+        const actionSelector = '[role="menuitem"], [role="link"], a[href], button, [role="button"]';
+        for (const menu of menus.filter(node => !request.before.has(node))) {
+            const labeled = Array.from(menu.querySelectorAll(actionSelector)).filter(control =>
+                control.getClientRects().length > 0 &&
+                !control.parentElement?.closest(actionSelector) &&
+                !control.matches(':disabled, [aria-disabled="true"]')
+            ).map(control => ({
+                control,
+                label: (control.getAttribute('aria-label') || control.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+            })).filter(({ label }) => label).slice(0, 40);
+            if (!labeled.length) continue;
+
+            moreRequest = undefined;
+            const uniqueEntries = labeled.filter(({ control, label }) => {
+                const link = control.closest('a[href]') || control.querySelector('a[href]');
+                const url = link && URL.parse(link.href);
+                const isListsRoute = xOrigins.includes(url?.origin) && /^\/i\/lists\/?$/.test(url.pathname);
+                const isListsLabel = /^(列表|清單|清单|リスト|lists)$/i.test(label);
+                return !isListsRoute && !isListsLabel;
+            });
+            publishMore([...new Set(uniqueEntries.map(({ label }) => label))]);
+            const selection = labeled.find(({ label }) => label === request.label);
+            if (selection) {
+                if (studioTitle.test(selection.label)) {
+                    const link = selection.control.closest('a[href]') || selection.control.querySelector('a[href]');
+                    ipcRenderer.invoke('reader:open-studio', link?.href).then(opened => {
+                        if (!opened && selection.control.isConnected) selection.control.click();
+                    }).catch(() => {
+                        if (selection.control.isConnected) selection.control.click();
+                    });
+                } else {
+                    selection.control.click();
+                }
+            } else {
+                sidebarMenu = menu;
+                menu.setAttribute('data-x-reader-sidebar-menu', '');
+                dismissMore(menu, request.trigger);
+                if (request.label) ipcRenderer.send('reader:native-nav-unavailable');
+            }
+            return;
+        }
+    }
+
     function sync() {
-        if (!/^\/home\/?$/.test(location.pathname)) {
+        document.documentElement.classList.toggle('x-reader-analytics-page',
+            /^\/i\/(?:account_analytics|analytics)(?:\/|$)/.test(location.pathname));
+        syncMore();
+        const primary = document.querySelector('[data-testid="primaryColumn"]');
+        const notifications = /^\/notifications(?:\/|$)/.test(location.pathname);
+        const timeline = notifications || /^\/home\/?$/.test(location.pathname);
+        // X can render the studio as a dialog over the timeline or as a standalone page.
+        const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
+        const studio = enabled ? studioTools([...dialogs, ...(timeline ? [] : [primary, document.querySelector('main'), document.body])]) : [];
+        const nextStudioRows = new Set(studio.map(item => item.row).filter(Boolean));
+        for (const row of studioRows) {
+            if (!nextStudioRows.has(row)) row.removeAttribute('data-x-reader-studio-row');
+        }
+        studioRows.clear();
+        for (const row of nextStudioRows) {
+            if (!nativeStudioClick) row.setAttribute('data-x-reader-studio-row', '');
+            studioRows.add(row);
+        }
+
+        if (studio.length || !timeline) {
+            publishToolbar(studio);
             panel.hidden = true;
             finishLoading();
             return;
         }
 
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
-        const activeTab = primary?.querySelector('[role="tab"][aria-selected="true"]');
-        const nextKey = activeTab?.getAttribute('href') || activeTab?.innerText || '';
+        const selectedTab = '[role="tab"][aria-selected="true"]';
+        const activeTab = primary?.querySelector(selectedTab) || document.querySelector('main ' + selectedTab);
+        const tabList = activeTab?.closest('[role="tablist"]');
+        publishToolbar(Array.from(tabList?.querySelectorAll('[role="tab"]') || [], tab => ({
+            control: tab,
+            id: topicKey(tab),
+            label: topicLabel(tab).slice(0, 120),
+            selected: tab.getAttribute('aria-selected') === 'true'
+        })));
+        panel.dataset.sourceTheme = pageTheme();
+        const nextKey = location.pathname + ':' + topicKey(activeTab);
         if (nextKey !== timelineKey) {
             timelineKey = nextKey;
             finishLoading();
@@ -48,25 +192,40 @@ function startReader() {
         }
 
         if (enabled && primary) {
-            for (const article of primary.querySelectorAll('article[data-testid="tweet"]')) {
-                const path = postPath(article);
-                if (!path) continue;
-                const existing = cards.get(path);
+            const panelId = activeTab?.getAttribute('aria-controls');
+            const activePanel = (panelId && document.getElementById(panelId)) || primary;
+            const selector = notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
+            for (const node of activePanel.querySelectorAll(selector)) {
+                const notification = node.matches('[data-testid="notification"]');
+                if (!notification && notifications && node.closest('[data-testid="notification"]')) continue;
+                const key = notification ? notificationKey(node) : postPath(node);
+                if (!key) continue;
+                const existing = cards.get(key);
                 if (existing) {
-                    if (existing.source.deref() !== article || dirtyArticles.has(article)) {
-                        displayPost(existing.card, article);
-                        existing.source = new WeakRef(article);
+                    if (existing.source.deref() !== node || dirtyCards.has(node)) {
+                        if (notification) displayNotification(existing.card, node);
+                        else displayPost(existing.card, node);
+                        existing.source = new WeakRef(node);
                     }
                 } else {
-                    const card = makeCard(article, path);
-                    cards.set(path, { card, source: new WeakRef(article) });
-                    grid.append(card);
-                    cardSizes.observe(card, { box: 'border-box' });
+                    const entry = { source: new WeakRef(node) };
+                    const source = () => entry.source.deref();
+                    entry.card = notification ? makeNotificationCard(node, key, source, () => {
+                        enabled = false;
+                        scheduleSync();
+                    }) : makeCard(node, key, source);
+                    cards.set(key, entry);
+                    grid.append(entry.card);
+                    cardSizes.observe(entry.card, { box: 'border-box' });
                 }
-                dirtyArticles.delete(article);
+                dirtyCards.delete(node);
             }
         }
-        panel.hidden = !enabled || cards.size === 0 || Boolean(document.querySelector('[role="dialog"]'));
+        const nativeSurface = Array.from(document.querySelectorAll(
+            '[role="dialog"], [role="menu"], [data-testid="Dropdown"]'
+        )).some(element => !panel.contains(element) && element.getClientRects().length > 0 &&
+            !(sidebarMenu && (element.contains(sidebarMenu) || sidebarMenu.contains(element))));
+        panel.hidden = !enabled || cards.size === 0 || nativeSurface;
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
     }
 
@@ -114,9 +273,9 @@ function startReader() {
     }
 
     function loadWhenNearBottom() {
-        if (loading || panel.hidden || !nearBottom()) return;
+        if (loading || panel.hidden || cards.size === 0 || !nearBottom()) return;
         loading = true;
-        loadStatus.textContent = '正在加载更多帖子…';
+        loadStatus.textContent = location.pathname.startsWith('/notifications') ? '正在加载更多通知…' : '正在加载更多帖子…';
         advanceTimeline(5);
     }
 
@@ -125,6 +284,43 @@ function startReader() {
         if (event.deltaY > 0) loadWhenNearBottom();
     }, { passive: true });
 
+    ipcRenderer.on('reader:topic-select', (_event, id) => {
+        const control = toolbarControls.get(id);
+        if (!control?.isConnected || control.getAttribute('aria-selected') === 'true') return;
+        if (!id.startsWith('studio:')) {
+            control.click();
+            return;
+        }
+        if (nativeStudioClick) return;
+        nativeStudioClick = true;
+        for (const row of studioRows) row.removeAttribute('data-x-reader-studio-row');
+        control.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        requestAnimationFrame(() => {
+            const bounds = control.getBoundingClientRect();
+            const x = Math.floor((Math.max(0, bounds.left) + Math.min(innerWidth, bounds.right)) / 2);
+            const y = Math.floor((Math.max(0, bounds.top) + Math.min(innerHeight, bounds.bottom)) / 2);
+            if (control.contains(document.elementFromPoint(x, y))) {
+                ipcRenderer.send('reader:studio-target', id, x, y);
+            } else {
+                control.click();
+            }
+            setTimeout(() => {
+                nativeStudioClick = false;
+                scheduleSync();
+            }, 250);
+        });
+    });
+    ipcRenderer.on('reader:native-nav', () => {
+        const control = document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+        if (control) control.click();
+        else ipcRenderer.send('reader:native-nav-unavailable');
+    });
+    ipcRenderer.on('reader:more-select', (_event, label) => openMore(label));
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    scheme.addEventListener('change', scheduleSync);
+    new MutationObserver(scheduleSync).observe(document.documentElement, {
+        attributes: true, attributeFilter: ['style', 'class']
+    });
     ipcRenderer.on('reader:toggle-layout', () => {
         enabled = !enabled;
         sync();
@@ -133,8 +329,9 @@ function startReader() {
         const sourceChanges = records.filter(record => !panel.contains(record.target));
         for (const { target } of sourceChanges) {
             const element = target instanceof Element ? target : target.parentElement;
-            const article = element?.closest('article[data-testid="tweet"]');
-            if (article) dirtyArticles.add(article);
+            const sourceCard = element?.closest('[data-testid="notification"]') ||
+                element?.closest('article[data-testid="tweet"]');
+            if (sourceCard) dirtyCards.add(sourceCard);
         }
         if (sourceChanges.length) scheduleSync();
     }).observe(document.body, {
@@ -142,7 +339,7 @@ function startReader() {
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ['aria-selected', 'aria-label', 'src', 'poster']
+        attributeFilter: ['aria-selected', 'aria-label', 'aria-expanded', 'data-testid', 'hidden', 'src', 'poster', 'style']
     });
     window.addEventListener('popstate', scheduleSync);
     sync();
@@ -155,6 +352,86 @@ function startReader() {
             ipcRenderer.send('reader:startup-stall');
         }
     }, 12000);
+}
+
+const studioTitle = /^(creator studio|创作者工作室|創作者工作室)$/i;
+
+const studioGroups = [
+    ['节目', [
+        ['rewards', /^(原创内容奖励|原創內容獎勵|创作者收入分成|創作者收益分潤|original content rewards|creator revenue sharing|revenue sharing)$/i],
+        ['subscriptions', /^(订阅|訂閱|创作者订阅|創作者訂閱|subscriptions|creator subscriptions)$/i]
+    ]],
+    ['工具', [
+        ['live', /^(直播工作室|直播製作工具|live studio|live producer|media studio)$/i],
+        ['analytics', /^(数据分析|數據分析|analytics)$/i],
+        ['inspiration', /^(灵感|靈感|inspiration|inspirations)$/i],
+        ['academy', /^(创作者学院|創作者學院|creator academy|creators academy)$/i]
+    ]],
+    ['支持', [
+        ['support', /^(联系支持|聯絡支援|contact support|get support)$/i],
+        ['learn', /^(了解更多|進一步了解|瞭解更多|learn more)$/i]
+    ]]
+];
+
+function studioTools(regions) {
+    const headingSelector = 'h1, h2, h3, p, [role="heading"], [dir="auto"]';
+    for (const region of new Set(regions.filter(Boolean))) {
+        const headings = Array.from(region.querySelectorAll(headingSelector));
+        const hasTitle = headings.some(heading => studioTitle.test(heading.textContent.trim()));
+        const studioRoute = /\/(?:creator[-_]?studio|creator_hub|monetization|creators\/studio)(?:\/|$)/i.test(location.pathname);
+        if (!hasTitle && !studioRoute) continue;
+
+        const actionable = 'a[href], button, [role="link"], [role="button"], [tabindex="0"], [style*="cursor: pointer"]';
+        const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
+        const entries = new Map();
+        while (walker.nextNode()) {
+            const title = walker.currentNode;
+            const label = title.textContent.trim();
+            if (!label || label.length > 80) continue;
+            for (const [group, tools] of studioGroups) {
+                for (const [id, pattern] of tools) {
+                    if (entries.has(id) || !pattern.test(label)) continue;
+                    const target = title.parentElement;
+                    if (!target || target.closest('[role="menu"], [data-testid="Dropdown"], [data-testid="premium-hub-tab"]')) continue;
+                    let control = target.closest(actionable);
+                    if (!control) {
+                        for (let parent = target.parentElement; parent && parent !== region; parent = parent.parentElement) {
+                            if (getComputedStyle(parent).cursor !== 'pointer') continue;
+                            if (parent.querySelector('svg') || parent.childElementCount > 1) {
+                                control = parent;
+                                break;
+                            }
+                        }
+                    }
+                    const row = control && region.contains(control) ? control : undefined;
+                    const description = (row?.textContent || target.textContent).replace(/\s+/g, ' ').trim().slice(0, 240);
+                    entries.set(id, { control: row || target, row, id: 'studio:' + id, label, group,
+                        description, selected: false });
+                }
+            }
+        }
+        if (entries.size < 2) continue;
+        return studioGroups.flatMap(([, tools]) => tools.map(([id]) => entries.get(id)).filter(Boolean));
+    }
+    return [];
+}
+
+function topicLabel(tab) {
+    return tab?.innerText.trim() || tab?.getAttribute('aria-label')?.trim() || '';
+}
+
+function topicKey(tab) {
+    return tab ? JSON.stringify([tab.getAttribute('href'), topicLabel(tab)]) : '';
+}
+
+function pageTheme() {
+    for (const element of [document.body, document.documentElement]) {
+        const color = getComputedStyle(element).backgroundColor.match(/[\d.]+/g)?.map(Number);
+        if (!color || (color.length === 4 && color[3] === 0)) continue;
+        const [red, green, blue] = color;
+        return red * 0.213 + green * 0.715 + blue * 0.072 < 128 ? 'dark' : 'light';
+    }
+    return 'light';
 }
 
 function positionCards(entries) {
@@ -180,15 +457,61 @@ function postPath(article) {
     return url.pathname;
 }
 
-function makeCard(article, path) {
+const postActions = {
+    reply: '[data-testid="reply"]',
+    repost: '[data-testid="retweet"], [data-testid="unretweet"]',
+    like: '[data-testid="like"], [data-testid="unlike"]',
+    analytics: 'a[href$="/analytics"]',
+    bookmark: '[data-testid="bookmark"], [data-testid="removeBookmark"]',
+    share: '[data-testid="share"], [data-testid="shareButton"]'
+};
+
+function actionControls(article) {
+    const group = Array.from(article.querySelectorAll('[role="group"]')).find(element =>
+        element.querySelector(postActions.reply) && element.querySelector(postActions.like)
+    );
+    if (!group) return {};
+
+    const controls = Object.fromEntries(Object.entries(postActions).map(([action, selector]) => [
+        action, group.querySelector(selector)
+    ]));
+    if (!controls.share) {
+        const known = new Set(Object.values(controls));
+        const menuButtons = Array.from(group.querySelectorAll('button[aria-haspopup="menu"]'))
+            .filter(button => !known.has(button));
+        if (menuButtons.length === 1) controls.share = menuButtons[0];
+    }
+    return controls;
+}
+
+function makeCard(article, path, sourceArticle) {
     const card = document.createElement('div');
     card.className = 'x-reader-card';
     card.tabIndex = 0;
-    card.setAttribute('role', 'link');
+    card.setAttribute('role', 'group');
     const openPost = () => ipcRenderer.send('reader:open-post', path);
-    card.addEventListener('click', openPost);
+
+    card.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+
+        const action = event.target.closest('[data-x-reader-action]')?.dataset.xReaderAction;
+        const source = action && sourceArticle();
+        if (!source?.isConnected || postPath(source) !== path) return openPost();
+
+        const original = actionControls(source)[action];
+        if (!original) return openPost();
+        if (['reply', 'repost', 'share'].includes(action)) {
+            const bounds = original.getBoundingClientRect();
+            if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+                original.scrollIntoView({ block: 'center', behavior: 'instant' });
+            }
+        }
+        if (!original.isConnected || !source.contains(original) || postPath(source) !== path) return openPost();
+        original.click();
+    }, true);
     card.addEventListener('keydown', event => {
-        if (event.key === 'Enter') {
+        if (event.target === card && event.key === 'Enter') {
             event.preventDefault();
             openPost();
         }
@@ -197,16 +520,86 @@ function makeCard(article, path) {
     return card;
 }
 
-function displayPost(card, article) {
-    const copy = article.cloneNode(true);
-    // Display X's full card. Its interactive controls remain usable in the live original post.
+function notificationLink(node) {
+    const direct = node.closest('a[href]');
+    const anchors = direct ? [direct] : Array.from(node.querySelectorAll('a[href]'));
+    const urls = [...new Set(anchors.map(anchor => URL.parse(anchor.href))
+        .filter(url => xOrigins.includes(url?.origin) && !url.username && !url.password)
+        .map(url => url.href))];
+    return urls.find(href => /^\/[A-Za-z0-9_]+\/status\/\d+\/?$/.test(new URL(href).pathname)) ||
+        (urls.length === 1 ? urls[0] : undefined);
+}
+
+function notificationKey(node) {
+    const text = node.innerText.replace(/\s+/g, ' ').trim();
+    if (!text && !notificationLink(node)) return null;
+    return JSON.stringify([text, notificationLink(node), node.querySelector('time[datetime]')?.dateTime]);
+}
+
+function makeNotificationCard(node, key, sourceNotification, showOriginal) {
+    const card = document.createElement('div');
+    card.className = 'x-reader-card x-reader-notification';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'link');
+    const destination = notificationLink(node);
+    function openNotification(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const source = sourceNotification();
+        if (source?.isConnected && notificationKey(source) === key) {
+            const target = source.closest('a[href], [role="link"], [role="button"]') || source;
+            target.click();
+            return;
+        }
+        if (!destination) return showOriginal();
+        const url = new URL(destination);
+        if (/^\/[A-Za-z0-9_]+\/status\/\d+\/?$/.test(url.pathname)) {
+            ipcRenderer.send('reader:open-post', url.pathname.replace(/\/$/, ''));
+        } else {
+            ipcRenderer.send('reader:open-notification', url.pathname + url.search + url.hash);
+        }
+    }
+    card.addEventListener('click', openNotification);
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter') openNotification(event);
+    });
+    displayNotification(card, node);
+    return card;
+}
+
+function displayNotification(card, node) {
+    const copy = copyCardContent(node);
     copy.inert = true;
+    card.setAttribute('aria-label', node.innerText.trim().slice(0, 160) || '打开通知');
+    card.replaceChildren(copy);
+}
+
+function displayPost(card, article) {
+    const copy = copyCardContent(article);
+    for (const [action, control] of Object.entries(actionControls(copy))) {
+        if (!control) continue;
+        control.dataset.xReaderAction = action;
+        control.tabIndex = 0;
+    }
+    const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
+    card.setAttribute('aria-label', author ? `打开 ${author} 的原帖` : '打开原帖');
+    card.replaceChildren(copy);
+}
+
+
+function copyCardContent(source) {
+    const copy = source.cloneNode(true);
+    copy.classList.add('x-reader-card-content');
+    // Keep the original inherited text color before adapting it to the reader theme.
+    copy.style.color = getComputedStyle(source).color;
+    copy.tabIndex = -1;
+    for (const element of copy.querySelectorAll('a, button, input, [tabindex], [contenteditable]')) {
+        element.tabIndex = -1;
+    }
     copy.querySelectorAll('script, iframe, object, embed').forEach(element => element.remove());
     for (const video of copy.querySelectorAll('video')) {
         video.autoplay = false;
         video.preload = 'none';
     }
-    const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
-    card.setAttribute('aria-label', author ? `打开 ${author} 的原帖` : '打开原帖');
-    card.replaceChildren(copy);
+    return copy;
 }

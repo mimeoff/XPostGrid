@@ -1,37 +1,55 @@
-const { app, BrowserWindow, WebContentsView, ipcMain } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme } = require('electron');
 const { join } = require('node:path');
-const { readFileSync } = require('node:fs');
+const { readFileSync, renameSync, writeFileSync } = require('node:fs');
 
 const home = 'https://x.com/home';
 const login = 'https://x.com/i/flow/login';
 const partition = 'persist:x-reader-chromium';
 const headerHeight = 58;
-const timelineCSS = readFileSync(join(__dirname, 'timeline.css'), 'utf8');
+const destinations = new Map([
+    ['home', home],
+    ['explore', 'https://x.com/explore'],
+    ['notifications', 'https://x.com/notifications'],
+    ['messages', 'https://x.com/messages'],
+    ['bookmarks', 'https://x.com/i/bookmarks'],
+    ['lists', 'https://x.com/i/lists'],
+    ['compose', 'https://x.com/compose/post'],
+    ['login', login]
+]);
+const embeddedContentCSS = readFileSync(join(__dirname, 'embedded-content.css'), 'utf8');
+const timelineCSS = readFileSync(join(__dirname, 'timeline.css'), 'utf8') +
+    `
+@scope (.x-reader-analytics-page) {
+${embeddedContentCSS}}
+`;
 
 function isXPage(url) {
     const parsed = URL.parse(url);
     return parsed?.origin === 'https://x.com' || parsed?.origin === 'https://www.x.com';
 }
 
-function makeWebPanel(preload) {
+function makeWebPanel(preload, redirectPopup) {
     const webPreferences = { partition, sandbox: true, contextIsolation: true, nodeIntegration: false };
     if (preload) webPreferences.preload = join(__dirname, preload);
     const panel = new WebContentsView({ webPreferences });
     // Web login flows may open a popup. Keep privileges disabled in those windows too.
-    panel.webContents.setWindowOpenHandler(({ url }) => ({
-        action: url === 'about:blank' || URL.parse(url)?.protocol === 'https:' ? 'allow' : 'deny',
-        overrideBrowserWindowOptions: {
-            autoHideMenuBar: true,
-            webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, preload: undefined }
-        }
-    }));
+    panel.webContents.setWindowOpenHandler(({ url }) => {
+        if (redirectPopup?.(url)) return { action: 'deny' };
+        return {
+            action: url === 'about:blank' || URL.parse(url)?.protocol === 'https:' ? 'allow' : 'deny',
+            overrideBrowserWindowOptions: {
+                autoHideMenuBar: true,
+                webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, preload: undefined }
+            }
+        };
+    });
     return panel;
 }
 
 function createWindow() {
     const window = new BrowserWindow({
-        title: 'MPostGrid',
-        width: 1190,
+        title: 'XPostGrid',
+        width: 1440,
         height: 790,
         minWidth: 770,
         minHeight: 500,
@@ -42,16 +60,31 @@ function createWindow() {
             nodeIntegration: false
         }
     });
-    const feed = makeWebPanel('timeline-preload.js');
+    let studioRequestUntil = 0;
+    let studioClick;
+    const redirectStudioPopup = url => {
+        if (!isXPage(url)) return false;
+        const path = URL.parse(url).pathname;
+        if (Date.now() > studioRequestUntil && !/\/(?:creator[-_]?studio|creator_hub|creators\/studio)(?:\/|$)/i.test(path)) return false;
+        studioRequestUntil = 0;
+        setImmediate(() => {
+            if (!contents.isDestroyed()) contents.loadURL(url).catch(() => {});
+        });
+        return true;
+    };
+    const feed = makeWebPanel('timeline-preload.js', redirectStudioPopup);
+    const contents = feed.webContents;
+    const shell = window.webContents;
     let detail;
     window.contentView.addChildView(feed);
 
     const layout = () => {
         const [width, height] = window.getContentSize();
-        feed.setBounds({ x: 0, y: headerHeight, width, height: height - headerHeight });
+        const sidebarWidth = width < 980 ? 68 : 188;
+        feed.setBounds({ x: sidebarWidth, y: headerHeight, width: width - sidebarWidth, height: height - headerHeight });
     };
     const updateStatus = (text) => {
-        if (!window.webContents.isDestroyed()) window.webContents.send('reader:status', text);
+        if (!shell.isDestroyed()) shell.send('reader:status', text);
     };
 
     let retriedStartup = false;
@@ -78,8 +111,98 @@ function createWindow() {
             updateStatus('正在重新加载 X 网页和脚本…');
             feed.webContents.reloadIgnoringCache();
         }
-        if (destination === 'home') feed.webContents.loadURL(home).catch(() => {});
-        if (destination === 'login') feed.webContents.loadURL(login).catch(() => {});
+        if (destination === 'profile') {
+            if (isXPage(contents.getURL())) contents.send('reader:native-nav', destination);
+            return;
+        }
+        const url = destinations.get(destination);
+        if (url) contents.loadURL(url).catch(() => {});
+    };
+    const validFeed = event => event.sender === contents && event.senderFrame === contents.mainFrame &&
+        isXPage(event.senderFrame?.url);
+    contents.ipc.handle('reader:open-studio', (event, href) => {
+        if (!validFeed(event)) return true;
+        if (typeof href === 'string' && href.length <= 2000 && isXPage(href)) {
+            const url = URL.parse(href);
+            if (url.pathname.startsWith('/i/') && !url.username && !url.password) {
+                contents.loadURL(url.href).catch(() => {});
+                return true;
+            }
+        }
+        studioRequestUntil = Date.now() + 4000;
+        return false;
+    });
+    contents.on('did-create-window', (child, details) => {
+        if (Date.now() > studioRequestUntil || details.url !== 'about:blank') return;
+        child.webContents.on('will-navigate', (event, url) => {
+            if (!redirectStudioPopup(url)) return;
+            event.preventDefault();
+            child.close();
+        });
+    });
+    const receiveTopics = (event, topics) => {
+        if (!validFeed(event) || !Array.isArray(topics) || topics.length > 80) return;
+        if (!topics.every(topic => typeof topic?.id === 'string' && topic.id.length <= 1024 &&
+            typeof topic.label === 'string' && topic.label.length <= 120 && typeof topic.selected === 'boolean' &&
+            (topic.group === undefined || ['节目', '工具', '支持'].includes(topic.group)) &&
+            (topic.description === undefined || (typeof topic.description === 'string' && topic.description.length <= 240)))) return;
+        shell.send('reader:topics', topics);
+    };
+    const receiveMore = (event, labels) => {
+        if (!validFeed(event) || !Array.isArray(labels) || labels.length > 40 ||
+            !labels.every(label => typeof label === 'string' && label.length <= 160)) return;
+        shell.send('reader:more-items', labels);
+    };
+    shell.ipc.on('reader:more-select', (event, label) => {
+        if (event.senderFrame === shell.mainFrame && typeof label === 'string' &&
+            label.length > 0 && label.length <= 160 && isXPage(contents.getURL())) contents.send('reader:more-select', label);
+    });
+    const updateNavigation = () => {
+        const currentURL = contents.getURL();
+        const url = URL.parse(currentURL);
+        const path = isXPage(currentURL) ? url.pathname : '';
+        const notifications = /^\/notifications(?:\/|$)/.test(path);
+        const active = notifications ? 'notifications' : path === '/i/chat' ? 'messages' :
+            [...destinations].find(([, destination]) => URL.parse(destination).pathname === path)?.[0];
+        shell.send('reader:navigation', active || '');
+    };
+    shell.ipc.on('reader:topic-select', (event, id) => {
+        if (event.senderFrame !== shell.mainFrame || typeof id !== 'string' ||
+            id.length > 1024 || !isXPage(contents.getURL())) return;
+        if (id.startsWith('studio:')) studioClick = { id, expires: Date.now() + 1500 };
+        contents.send('reader:topic-select', id);
+    });
+    contents.ipc.on('reader:studio-target', (event, id, x, y) => {
+        if (!validFeed(event) || studioClick?.id !== id || studioClick.expires < Date.now()) return;
+        studioClick = undefined;
+        const { width, height } = feed.getBounds();
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= width || y >= height) return;
+        contents.focus();
+        contents.sendInputEvent({ type: 'mouseMove', x, y });
+        for (const type of ['mouseDown', 'mouseUp']) {
+            contents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+        }
+    });
+    shell.ipc.on('reader:theme', (event, theme) => {
+        if (event.senderFrame !== shell.mainFrame || !['dark', 'light'].includes(theme)) return;
+        nativeTheme.themeSource = theme;
+        shell.send('reader:theme', theme);
+        try {
+            const file = join(app.getPath('userData'), 'theme.json');
+            writeFileSync(file + '.tmp', JSON.stringify({ theme }));
+            renameSync(file + '.tmp', file);
+        } catch {
+            updateStatus('主题已切换，本次未能保存偏好');
+        }
+    });
+    const openNotification = (event, destination) => {
+        if (!validFeed(event) || !/^\/notifications(?:\/|$)/.test(URL.parse(event.senderFrame.url).pathname) ||
+            typeof destination !== 'string' || destination.length > 2000) return;
+        const url = URL.parse(destination, home);
+        if (url?.origin === 'https://x.com' && !url.username && !url.password) contents.loadURL(url.href).catch(() => {});
+    };
+    const nativeLinkUnavailable = event => {
+        if (validFeed(event)) updateStatus('此入口需要先登录 X，或在原网页中打开');
     };
     const openPost = (event, path) => {
         if (event.sender !== feed.webContents || !event.senderFrame ||
@@ -107,6 +230,9 @@ function createWindow() {
         });
         const postWindow = detail;
         const post = makeWebPanel();
+        post.webContents.on('dom-ready', () => {
+            if (isXPage(post.webContents.getURL())) post.webContents.insertCSS(embeddedContentCSS).catch(() => {});
+        });
         postWindow.contentView.addChildView(post);
         const layoutPost = () => {
             const [postWidth, postHeight] = postWindow.getContentSize();
@@ -142,11 +268,19 @@ function createWindow() {
     ipcMain.on('reader:feed', navigateFeed);
     ipcMain.on('reader:startup-stall', handleStartupStall);
     ipcMain.on('reader:open-post', openPost);
+    ipcMain.on('reader:open-notification', openNotification);
+    ipcMain.on('reader:topics', receiveTopics);
+    ipcMain.on('reader:more-items', receiveMore);
+    ipcMain.on('reader:native-nav-unavailable', nativeLinkUnavailable);
     window.on('resize', layout);
     window.on('closed', () => {
         ipcMain.removeListener('reader:feed', navigateFeed);
         ipcMain.removeListener('reader:startup-stall', handleStartupStall);
         ipcMain.removeListener('reader:open-post', openPost);
+        ipcMain.removeListener('reader:open-notification', openNotification);
+        ipcMain.removeListener('reader:topics', receiveTopics);
+        ipcMain.removeListener('reader:more-items', receiveMore);
+        ipcMain.removeListener('reader:native-nav-unavailable', nativeLinkUnavailable);
         if (!feed.webContents.isDestroyed()) feed.webContents.close();
     });
     feed.webContents.on('did-fail-load', (_event, code, description, _url, mainFrame) => {
@@ -155,11 +289,21 @@ function createWindow() {
     feed.webContents.on('dom-ready', () => {
         if (isXPage(feed.webContents.getURL())) feed.webContents.insertCSS(timelineCSS).catch(() => {});
     });
-    feed.webContents.on('did-finish-load', () => updateStatus('点击卡片查看原帖'));
+    contents.on('did-navigate', () => {
+        shell.send('reader:topics', []);
+        updateNavigation();
+    });
+    contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+        if (isMainFrame) updateNavigation();
+    });
+    contents.on('did-finish-load', () => updateStatus(''));
 
     layout();
     window.loadFile(join(__dirname, 'index.html'))
-        .then(() => feed.webContents.loadURL(home)).catch(() => {});
+        .then(() => {
+            shell.send('reader:theme', nativeTheme.themeSource);
+            return contents.loadURL(home);
+        }).catch(() => {});
 }
 
 // Retain the existing Chromium profile after changing the packaged app name.
@@ -168,7 +312,18 @@ app.setPath('userData', join(app.getPath('appData'), 'X Reader'));
 if (!app.requestSingleInstanceLock()) {
     app.quit();
 } else {
-    app.whenReady().then(createWindow);
+    app.whenReady().then(() => {
+        let theme = 'dark';
+        try {
+            if (JSON.parse(readFileSync(join(app.getPath('userData'), 'theme.json'), 'utf8')).theme === 'light') {
+                theme = 'light';
+            }
+        } catch {
+            // Use the theme in the selected design on first launch.
+        }
+        nativeTheme.themeSource = theme;
+        createWindow();
+    });
     app.on('second-instance', () => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) return createWindow();

@@ -1,13 +1,13 @@
 {
-  "name": "mpostgrid",
-  "productName": "MPostGrid",
+  "name": "xpostgrid",
+  "productName": "XPostGrid",
   "version": "0.2.0",
   "private": true,
   "description": "Mac reader for X",
   "main": "chromium/main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-packager . 'MPostGrid' --platform=darwin --out=build --overwrite --app-bundle-id=local.xreader.chromium --ignore='^/(build|Sources|build.sh)(/|$)'"
+    "build": "electron-packager . 'XPostGrid' --platform=darwin --out=build --overwrite --app-bundle-id=local.xreader.chromium --ignore='^/(build|Sources|build.sh)(/|$)'"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
