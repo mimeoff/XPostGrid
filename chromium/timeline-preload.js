@@ -174,8 +174,15 @@ function startReader() {
         } else if (!dialogs.length) {
             composerOverlay = false;
         }
-        document.documentElement.classList.toggle('x-reader-composer-open', composerOverlay);
-        if (composerOverlay) {
+        // A menu opened from a card (…, repost, share) floats above the cards the same way, until it and any
+        // dialog it opened (report, embed…) are gone; X renders it a moment after the click.
+        if (menuOpenedAt && !document.querySelector('#layers [role="menu"]') && !dialogs.length &&
+            Date.now() - menuOpenedAt > 1000) {
+            menuOpenedAt = 0;
+        }
+        const overlay = composerOverlay || (menuOpenedAt > 0 && timeline);
+        document.documentElement.classList.toggle('x-reader-composer-open', overlay);
+        if (overlay) {
             finishLoading();
             panel.hidden = false;
             return;
@@ -272,8 +279,11 @@ function startReader() {
                     cardSizes.observe(entry.card, { box: 'border-box' });
                 }
                 let member = entry.members.find(item => item.path === key);
+                // Where the post sits on X's page, to bring it back after X unloads it.
+                const pageY = node.getBoundingClientRect().top + window.scrollY;
+                if (member) member.pageY = pageY;
                 if (!member) {
-                    member = { path: key, source: new WeakRef(node) };
+                    member = { path: key, source: new WeakRef(node), pageY };
                     entry.members.push(member);
                     postGroups.set(key, entry);
                     displayMember(entry, member, node);
@@ -539,6 +549,39 @@ function postPath(article) {
     return url.pathname;
 }
 
+// When a menu was last opened from a card; 0 when none is open.
+let menuOpenedAt = 0;
+
+// X anchors a post's menu to the original button, hidden under the cards, in page coordinates that move whenever
+// X's page scrolls. Once it renders it is pinned next to the card's button instead (kept on screen), and held
+// there while it stays open.
+function placeMenu(cardControl, tries = 0) {
+    const menu = document.querySelector('#layers [role="menu"]');
+    if (!menu) {
+        if (tries < 40) setTimeout(() => placeMenu(cardControl, tries + 1), 25);
+        return;
+    }
+    const pin = () => {
+        if (!menu.isConnected || !cardControl.isConnected) return false;
+        const target = cardControl.getBoundingClientRect();
+        const { width, height } = menu.getBoundingClientRect();
+        let top = target.top;
+        if (top + height > window.innerHeight - 8) top = target.bottom - height;
+        top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - height - 8));
+        const left = Math.min(Math.max(8, target.right - width), Math.max(8, window.innerWidth - width - 8));
+        for (const [name, value] of [['position', 'fixed'], ['top', `${top}px`], ['left', `${left}px`],
+            ['right', 'auto'], ['bottom', 'auto']]) {
+            if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value, 'important');
+        }
+        return true;
+    };
+    pin();
+    const keep = () => { if (pin()) requestAnimationFrame(keep); };
+    requestAnimationFrame(keep);
+}
+
+const menuActions = ['repost', 'share', 'more'];
+
 const postActions = {
     reply: '[data-testid="reply"]',
     repost: '[data-testid="retweet"], [data-testid="unretweet"]',
@@ -557,6 +600,9 @@ function actionControls(article) {
     const controls = Object.fromEntries(Object.entries(postActions).map(([action, selector]) => [
         action, group.querySelector(selector)
     ]));
+    // The "…" menu sits in the post's header, outside the action bar; quoted posts have none.
+    controls.more = Array.from(article.querySelectorAll('[data-testid="caret"]'))
+        .find(button => button.closest('article') === article) || null;
     if (!controls.share) {
         const known = new Set(Object.values(controls));
         const menuButtons = Array.from(group.querySelectorAll('button[aria-haspopup="menu"]'))
@@ -618,21 +664,38 @@ function makeCard(entry) {
         if (!member) return;
         const path = member.path;
         const openPost = () => ipcRenderer.send('reader:open-post', path);
-        const action = event.target.closest('[data-x-reader-action]')?.dataset.xReaderAction;
-        const source = action && member.source.deref();
-        if (!source?.isConnected || postPath(source) !== path) return openPost();
+        const control = event.target.closest('[data-x-reader-action]');
+        const action = control?.dataset.xReaderAction;
+        if (!action) return openPost();
 
-        const original = actionControls(source)[action];
-        if (!original) return openPost();
-        // Reply opens a centred dialog, so only menus anchored to the original button need it on screen.
-        if (['repost', 'share'].includes(action)) {
-            const bounds = original.getBoundingClientRect();
-            if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
-                original.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const run = source => {
+            const original = actionControls(source)[action];
+            if (!original?.isConnected || !source.contains(original) || postPath(source) !== path) return openPost();
+            original.click();
+            if (menuActions.includes(action)) {
+                menuOpenedAt = Date.now();
+                document.documentElement.classList.add('x-reader-composer-open');
+                placeMenu(control);
             }
-        }
-        if (!original.isConnected || !source.contains(original) || postPath(source) !== path) return openPost();
-        original.click();
+        };
+        const source = member.source.deref();
+        if (source?.isConnected && postPath(source) === path) return run(source);
+        // X only keeps posts near its scroll position: scroll its (hidden) page back to where this post was and
+        // wait for X to render it again before acting on it.
+        if (member.pageY == null) return openPost();
+        window.scrollTo({ top: Math.max(0, member.pageY - window.innerHeight / 2), behavior: 'instant' });
+        const started = Date.now();
+        const find = () => {
+            const article = Array.from(document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]'))
+                .find(node => postPath(node) === path);
+            if (article) {
+                member.source = new WeakRef(article);
+                return run(article);
+            }
+            if (Date.now() - started < 2000) setTimeout(find, 50);
+            else openPost();
+        };
+        find();
     }, true);
     card.addEventListener('keydown', event => {
         if (event.target === card && event.key === 'Enter' && entry.members[0]) {
