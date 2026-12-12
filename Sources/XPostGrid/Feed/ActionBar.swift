@@ -55,13 +55,11 @@ struct ActionButton: View {
         .padding(.vertical, 3)
         .padding(.horizontal, 2)
         .animation(.snappy(duration: 0.2), value: active)
-        // The point clicked (in the window's content) places X's menu next to the button. It is taken from the click
-        // rather than by following the button's frame, which changes on every frame of scrolling for every button.
-        .contentShape(.rect)
-        .highPriorityGesture(SpatialTapGesture(coordinateSpace: .named("detail")).onEnded { value in
-            run(at: value.location)
-        })
-        .accessibilityAddTraits(.isButton)
+        // The point clicked places X's menu next to the button. It is taken from the click, in the web view's
+        // coordinates, rather than by following the button's frame, which changes as the cards scroll.
+        .cardControl {
+            run(at: NSApp.currentEvent.map { model.webView.convert($0.locationInWindow, from: nil) })
+        }
         .accessibilityAction { run(at: nil) }
         .onChange(of: state?.active) { pending = nil }
         .accessibilityLabel(label)

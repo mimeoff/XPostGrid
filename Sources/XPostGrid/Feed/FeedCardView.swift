@@ -19,8 +19,6 @@ struct FeedCardView: View, Equatable {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { CardSurface() }
-        .onAppear { model.cardShown(card.members.map(\.path), true) }
-        .onDisappear { model.cardShown(card.members.map(\.path), false) }
     }
 }
 
