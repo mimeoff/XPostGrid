@@ -3,16 +3,27 @@ import SwiftUI
 struct Sidebar: View {
     @ObservedObject var model: ReaderModel
 
-    private var selection: Binding<Destination?> {
-        Binding(get: { model.active }, set: { if let destination = $0 { model.go(destination) } })
+    /// X's own navigation once the page has read it, else the built-in list.
+    private var items: [NavItem] { model.navItems.isEmpty ? NavItem.fallback : model.navItems }
+
+    /// The row of the page shown: the longest match, so "/i/chat/123" selects chat and the profile does not swallow
+    /// other items.
+    private var pageSelection: String? {
+        guard let path = model.currentPath else { return nil }
+        return items.filter { $0.contains(path) }.max { $0.path.count < $1.path.count }?.id
     }
 
+    /// The list's selection follows the page shown, and only a selection that differs from it opens a page: one
+    /// that merely follows the page, taken for a click, sent X back and forth between pages.
+    @State private var selection: String?
+
     var body: some View {
-        List(selection: selection) {
+        List(selection: $selection) {
             Section {
-                ForEach(Destination.allCases) { destination in
-                    Label(destination.title, systemImage: destination.symbol)
-                        .tag(destination)
+                ForEach(items) { item in
+                    Label(item.label, systemImage: item.symbol)
+                        .badge(item.badge.isEmpty ? nil : Text(item.badge))
+                        .tag(item.id)
                 }
             }
             if !model.moreItems.isEmpty {
@@ -28,6 +39,13 @@ struct Sidebar: View {
                     }
                 }
             }
+        }
+        .onAppear { selection = pageSelection }
+        .onChange(of: pageSelection) { selection = pageSelection }
+        .onChange(of: selection) {
+            guard let selection, selection != pageSelection,
+                  let item = items.first(where: { $0.id == selection }) else { return }
+            model.open(item)
         }
         .safeAreaInset(edge: .bottom) {
             Button(action: model.compose) {

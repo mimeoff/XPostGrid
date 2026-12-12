@@ -29,6 +29,14 @@ enum Destination: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The paths X's own navigation may link to for it, newest first (X's messages became its chat).
+    var paths: [String] {
+        switch self {
+        case .messages: ["/i/chat", "/messages"]
+        default: url.map { [$0.path] } ?? []
+        }
+    }
+
     /// Profile has no fixed URL; the page clicks X's own profile link instead.
     var url: URL? {
         switch self {
@@ -40,6 +48,41 @@ enum Destination: String, CaseIterable, Identifiable {
         case .lists: URL(string: "https://x.com/i/lists")
         case .profile: nil
         }
+    }
+}
+
+/// An item of X's own left navigation, mirrored in the sidebar.
+struct NavItem: Identifiable, Equatable {
+    let label: String
+    /// The item's path on X ("/home", "/i/chat", or the signed-in account's "/name" for the profile).
+    let path: String
+    /// The unread count X shows on it, if any.
+    let badge: String
+    let profile: Bool
+
+    var id: String { path }
+
+    /// Whether the page at `path` belongs to this item (a conversation in chat, a tab of the notifications).
+    func contains(_ path: String) -> Bool {
+        !self.path.isEmpty && (path == self.path || path.hasPrefix(self.path + "/"))
+    }
+
+    var symbol: String {
+        if profile { return "person" }
+        let symbols: [(String, String)] = [
+            ("/home", "house"), ("/explore", "magnifyingglass"), ("/notifications", "bell"),
+            ("/i/connect_people", "person.badge.plus"), ("/i/chat", "bubble.left"), ("/messages", "envelope"),
+            ("/i/calls", "phone"), ("/i/grok", "slash.circle"), ("/i/premium", "checkmark.seal"),
+            ("/i/verified-choose", "checkmark.seal"), ("/i/money", "dollarsign.circle"), ("/i/history", "bookmark"),
+            ("/i/bookmarks", "bookmark"), ("/i/lists", "list.bullet.rectangle"), ("/i/communities", "person.3"),
+            ("/i/jf/creators/studio", "chart.bar"), ("/compose/articles", "doc.text"), ("/i/jobs", "briefcase")
+        ]
+        return symbols.first { contains($0.0) || path.hasPrefix($0.0) }?.1 ?? "circle"
+    }
+
+    /// The sidebar before X's navigation has been read (or when X is not signed in).
+    static let fallback: [NavItem] = Destination.allCases.map { destination in
+        NavItem(label: destination.title, path: destination.url?.path ?? "", badge: "", profile: destination == .profile)
     }
 }
 

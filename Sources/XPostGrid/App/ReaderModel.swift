@@ -7,6 +7,10 @@ import WebKit
 final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var topics: [Topic] = []
     @Published private(set) var moreItems: [String] = []
+    /// X's own left navigation, as the page last read it.
+    @Published private(set) var navItems: [NavItem] = []
+    /// The path of the X page shown, for the sidebar's selection.
+    @Published private(set) var currentPath: String?
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
     @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
@@ -143,7 +147,9 @@ final class ReaderModel: NSObject, ObservableObject {
             if isXURL(webView.url) { send("reader:native-nav") }
             return
         }
-        if let url = destination.url { webView.load(URLRequest(url: url)) }
+        guard let url = destination.url else { return }
+        // Within X's page, through its own link (see reader:nav-select); a page is loaded only where X is not open.
+        if isXURL(webView.url) { send("reader:nav-select", [destination.paths]) } else { webView.load(URLRequest(url: url)) }
     }
 
     func signIn() {
@@ -152,7 +158,7 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     func compose() {
-        webView.load(URLRequest(url: Self.compose))
+        if isXURL(webView.url) { send("reader:compose") } else { webView.load(URLRequest(url: Self.compose)) }
     }
 
     func reload() {
@@ -171,6 +177,15 @@ final class ReaderModel: NSObject, ObservableObject {
         guard isXURL(webView.url) else { return }
         if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
         send("reader:topic-select", [id])
+    }
+
+    /// Opens a sidebar item, within X's page through its own link (see `go`).
+    func open(_ item: NavItem) {
+        if item.profile { return go(.profile) }
+        if let destination = Destination.allCases.first(where: { $0.paths.contains(item.path) }) { return go(destination) }
+        guard isXURL(webView.url) else { return }
+        retriedStartup = false
+        send("reader:nav-select", [[item.path]])
     }
 
     func selectMore(_ label: String) {
@@ -353,6 +368,18 @@ final class ReaderModel: NSObject, ObservableObject {
         case "reader:more-items":
             guard let labels = args.first as? [String], labels.count <= 40 else { return }
             moreItems = labels.filter { $0.count <= 160 }
+        case "reader:nav-items":
+            guard let items = args.first as? [[String: Any]], items.count <= 30 else { return }
+            navItems = items.compactMap { item in
+                guard let label = item["label"] as? String, let path = item["path"] as? String,
+                      path.hasPrefix("/"), label.count <= 60, path.count <= 200 else { return nil }
+                return NavItem(label: label, path: path, badge: (item["badge"] as? String) ?? "",
+                               profile: (item["profile"] as? Bool) ?? false)
+            }
+        case "reader:nav-load":
+            guard let path = args.first as? String, path.hasPrefix("/"), !path.hasPrefix("//"),
+                  let url = URL(string: path, relativeTo: Self.home)?.absoluteURL, isXURL(url) else { return }
+            webView.load(URLRequest(url: url))
         case "reader:native-nav-unavailable":
             status = L("此入口需要先登录 X，或在原网页中打开", "Sign in to X first, or open this on the X website")
         case "reader:startup-stall":
@@ -489,8 +516,10 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         guard isXURL(webView.url), let path = webView.url?.path else {
             active = nil
+            currentPath = nil
             return
         }
+        currentPath = path
         if path.hasPrefix("/notifications") {
             active = .notifications
         } else if path == "/i/chat" || path.hasPrefix("/messages") {

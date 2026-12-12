@@ -61,6 +61,7 @@ function startReader() {
     let sidebarMenu;
     let triedMore = false;
     let lastMore = '';
+    let lastNav = '';
     const dropdownSelector = '[role="menu"], [data-testid="Dropdown"]';
     const dirtyCards = new WeakSet();
     const cardSizes = new ResizeObserver(positionCards);
@@ -174,12 +175,40 @@ function startReader() {
         }
     }
 
+    // X's own left navigation, which the app's sidebar mirrors: X changes it from time to time (and per account),
+    // so it is read rather than assumed. An item's badge is its unread count, if X shows one.
+    function syncNav() {
+        const items = [];
+        for (const link of document.querySelectorAll('header[role="banner"] nav a[href]')) {
+            const url = URL.parse(link.href);
+            if (!xOrigins.includes(url?.origin) || items.some(item => item.path === url.pathname)) continue;
+            const lines = link.innerText.split('\n').map(line => line.trim()).filter(Boolean);
+            const count = line => /^\d[\d,.]*\+?$/.test(line);
+            // While a dialog is open X hides its navigation's text, and only the labels for screen readers are left
+            // (worded differently): the sidebar keeps what it shows until the text is back.
+            const label = lines.find(line => !count(line));
+            if (!label) return;
+            items.push({
+                label: label.slice(0, 60),
+                path: url.pathname,
+                badge: lines.find(count) || '',
+                profile: link.dataset.testid === 'AppTabBar_Profile_Link'
+            });
+        }
+        if (!items.length || items.length > 30) return;
+        const snapshot = JSON.stringify(items);
+        if (snapshot === lastNav) return;
+        lastNav = snapshot;
+        bridge.send('reader:nav-items', items);
+    }
+
     let readerTheme = 'light';
 
     function sync() {
         document.documentElement.classList.toggle('x-reader-analytics-page',
             /^\/i\/(?:account_analytics|analytics)(?:\/|$)/.test(location.pathname));
         syncMore();
+        syncNav();
         const primary = document.querySelector('[data-testid="primaryColumn"]');
         const notifications = /^\/notifications(?:\/|$)/.test(location.pathname);
         const timeline = notifications || /^\/home\/?$/.test(location.pathname);
@@ -723,6 +752,31 @@ function startReader() {
         else bridge.send('reader:native-nav-unavailable');
     });
     bridge.on('reader:more-select', (_event, label) => openMore(label));
+    // The app's sidebar and buttons move within X's page, as X's own links do, rather than loading a page: X's page
+    // loaded a second time in the app's web view stops on its start screen (with or without anything of the app's
+    // in it), while moving within it is also quicker. The first of the paths that X's navigation links to is clicked;
+    // a page it has no link for is reached through its router, which follows the history. Only a page where X is not
+    // running is loaded.
+    bridge.on('reader:nav-select', (_event, paths) => {
+        const wanted = [].concat(paths).filter(path => typeof path === 'string' && path.startsWith('/') && !path.startsWith('//'));
+        if (!wanted.length) return;
+        const links = Array.from(document.querySelectorAll('header[role="banner"] nav a[href]'));
+        for (const path of wanted) {
+            const link = links.find(node => URL.parse(node.href)?.pathname === path);
+            if (link) return link.click();
+        }
+        if (document.querySelector('header[role="banner"]')) {
+            history.pushState(history.state, '', wanted[0]);
+            dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+            return;
+        }
+        bridge.send('reader:nav-load', wanted[0]);
+    });
+    bridge.on('reader:compose', () => {
+        const button = document.querySelector('[data-testid="SideNav_NewTweet_Button"]');
+        if (button) button.click();
+        else bridge.send('reader:nav-load', '/compose/post');
+    });
     bridge.on('reader:translation-ready', () => retryTranslations(grid));
     // The reader's theme is kept on the root element instead of read from prefers-color-scheme: when the app's
     // appearance changes, X re-renders its whole page and the page cannot paint for a few seconds, so the app first
@@ -1531,9 +1585,15 @@ function copyCardContent(source, read) {
         element.tabIndex = -1;
     }
     copy.querySelectorAll('script, iframe, object, embed').forEach(element => element.remove());
+    // A copied video keeps only its poster. X plays its videos through a MediaSource (a blob: address), which only one
+    // element can hold: a copy loading the same address failed, and took the source from X's own player, which then
+    // fetched its segments again, changed the post and had it copied again — hundreds of requests a second, until X
+    // took the app for a bot and stopped starting up on the next page load. The copies could never play anyway.
     for (const video of copy.querySelectorAll('video')) {
         video.autoplay = false;
         video.preload = 'none';
+        video.removeAttribute('src');
+        video.querySelectorAll('source').forEach(source => source.remove());
     }
     return copy;
 }
