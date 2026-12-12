@@ -7,16 +7,16 @@ struct ActionBar: View {
     var body: some View {
         HStack(spacing: 0) {
             button("reply", "bubble.left", L("回复", "Reply"))
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             button("repost", "arrow.2.squarepath", L("转帖", "Repost"), activeColor: .green)
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             button("like", "heart", L("喜欢", "Like"), activeSymbol: "heart.fill", activeColor: .pink)
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             button("analytics", "chart.bar", L("查看", "Views"))
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
             button("bookmark", "bookmark", L("书签", "Bookmark"), activeSymbol: "bookmark.fill", activeColor: .blue)
             button("share", "square.and.arrow.up", L("分享", "Share"))
-                .padding(.leading, 10)
+                .padding(.leading, 6)
         }
         .padding(.top, 2)
     }
@@ -50,10 +50,11 @@ struct ActionButton: View {
             Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
             if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
         }
-        // A count stays on one line ("5.6万" split into "5.6" and "万" in a narrow column); the space between the
-        // buttons gives way instead.
+        // A count stays on one line ("5.6万" split into "5.6" and "万" in a narrow column), and rather than wrap it
+        // gets a little smaller when the bar runs out of room. It is not given a fixed size: with large counts the
+        // bar was then wider than the card, which grew past its column over the next one.
         .lineLimit(1)
-        .fixedSize()
+        .minimumScaleFactor(0.7)
         .font(.system(size: 13))
         .foregroundStyle(active ? activeColor : .secondary)
         .padding(.vertical, 3)

@@ -45,17 +45,14 @@ struct NativeFeedView: View {
         .background(backdrop)
     }
 
-    /// A soft tint behind the cards, so their translucent surface has something to pick up.
+    /// The page under the cards: a calm, nearly neutral gray (pale in light mode, near black in dark mode) with
+    /// only a trace of colour at the top, so the cards, not the page, carry the content.
     private var backdrop: some View {
         let dark = colorScheme == .dark
         return ZStack {
-            (dark ? Color(red: 0.04, green: 0.06, blue: 0.08) : Color(red: 0.93, green: 0.95, blue: 0.97))
-            RadialGradient(colors: [Color.blue.opacity(dark ? 0.28 : 0.22), .clear],
-                           center: .topLeading, startRadius: 0, endRadius: 700)
-            RadialGradient(colors: [Color.pink.opacity(dark ? 0.16 : 0.16), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 600)
-            RadialGradient(colors: [Color.teal.opacity(dark ? 0.16 : 0.16), .clear],
-                           center: .bottom, startRadius: 0, endRadius: 700)
+            (dark ? Color(red: 0.067, green: 0.071, blue: 0.082) : Color(red: 0.941, green: 0.945, blue: 0.957))
+            LinearGradient(colors: [Color.blue.opacity(dark ? 0.07 : 0.05), .clear],
+                           startPoint: .top, endPoint: .center)
         }
         .ignoresSafeArea()
     }

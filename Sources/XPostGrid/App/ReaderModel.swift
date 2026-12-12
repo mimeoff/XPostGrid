@@ -203,7 +203,8 @@ final class ReaderModel: NSObject, ObservableObject {
     private var lastSeq = 0
     private var lastScroll = Date.distantPast
     private var pendingFlush: Task<Void, Never>?
-    private var scrolling: Bool { Date().timeIntervalSince(lastScroll) < 0.3 }
+    /// The native feed scrolled in the last moment.
+    var scrolling: Bool { Date().timeIntervalSince(lastScroll) < 0.3 }
 
     /// Called on every frame of scrolling the native feed; only notes the time.
     func noteScroll() {
