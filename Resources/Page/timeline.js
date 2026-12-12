@@ -249,6 +249,8 @@ function startReader() {
         const people = peoplePage(location.pathname);
         // These are shown as web cards even with native cards on (see timeline.css).
         document.documentElement.classList.toggle('x-reader-web-cards-page', webCardsPage(location.pathname));
+        // The notifications' cards all have one size (see timeline.css).
+        document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
         const timeline = notifications || people || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
@@ -1597,9 +1599,20 @@ function readSource(node, theme, notification) {
     };
 }
 
+// Marks a reply's "Replying to @…" line, which the notifications keep on one line (see timeline.css).
+function markReplyTo(copy) {
+    const text = copy.querySelector('[data-testid="tweetText"]');
+    const mention = text && Array.from(copy.querySelectorAll('a[href]')).find(link => link.innerText.trim().startsWith('@') &&
+        !link.closest('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]'));
+    let line = mention;
+    while (line?.parentElement && !line.parentElement.contains(text)) line = line.parentElement;
+    if (line && line !== mention && !line.contains(text)) line.setAttribute('data-x-reader-reply-to', '');
+}
+
 function displayMember(entry, member, article, read) {
     const copy = copyCardContent(article, read);
     copy.dataset.xReaderPath = member.path;
+    markReplyTo(copy);
     for (const [action, control] of Object.entries(actionControls(copy))) {
         if (!control) continue;
         control.dataset.xReaderAction = action;

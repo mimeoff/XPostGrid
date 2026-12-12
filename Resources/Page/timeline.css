@@ -152,6 +152,36 @@
     min-height: 72px;
 }
 
+/* The notifications' cards, like the people cards, are all 154px high and line up in rows. A reply shows two lines
+   of its text, which leaves room for its actions; whatever is still longer fades out at the bottom. */
+html.x-reader-notifications-page #x-reader-panel .x-reader-grid > .x-reader-card {
+    box-sizing: border-box;
+    height: 154px;
+}
+
+html.x-reader-notifications-page #x-reader-panel .x-reader-grid > .x-reader-card > .x-reader-card-content {
+    height: 100%;
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+
+html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-x-reader-reply-to] > div {
+    flex-wrap: nowrap !important;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-x-reader-reply-to] > div > * {
+    flex-shrink: 0;
+}
+
+html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tweetText"] {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden !important;
+}
+
 /* A person in a list of people: avatar, name and handle beside X's follow button, and the bio under them. */
 /* Every person card has the same height (the head and three lines of bio), so the cards line up in rows: 154px
    with the 14px gap is a whole number of the grid's 4px rows. */
