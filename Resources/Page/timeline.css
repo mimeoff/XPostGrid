@@ -1,3 +1,7 @@
+/* While the cards are shown, X's page under them keeps scrolling (it loads more as the cards near its end), but
+   without a scrollbar of its own beside the cards'. */
+html:has(> body > #x-reader-panel:not([hidden])) { scrollbar-width: none; }
+
 #x-reader-panel {
     all: initial;
     position: fixed;
@@ -10,8 +14,6 @@
     padding: 18px 16px;
     color-scheme: light dark;
     --reader-bg: #f5f7f9;
-    --reader-card: #fff;
-    --reader-border: #dce3e9;
     --reader-text: #18242d;
     --reader-accent: #006f80;
     /* The look of the native cards (FeedCardView.swift's CardSurface and backdrop): a surface a touch lighter at the
@@ -40,8 +42,6 @@
 :root[data-reader-theme="dark"] #x-reader-panel {
     color-scheme: dark;
     --reader-bg: #0f151b;
-    --reader-card: #182128;
-    --reader-border: #2a3742;
     --reader-text: #edf2f6;
     --reader-accent: #36d6e8;
     --card-fill: linear-gradient(rgb(44, 45, 49), rgb(31, 32, 35));
@@ -222,10 +222,11 @@ html.x-reader-people-page #x-reader-panel .x-reader-grid {
     --x-reader-card-min: 280px;
 }
 
-/* Cards of one size stop growing (420px for people, 520px for notifications, whose names need about 380px) and
-   sit in the middle of a wider column: a window just short of another column, or of a second one, leaves them
-   centred instead of stretched. */
-html:is(.x-reader-people-page, .x-reader-notifications-page) #x-reader-panel .x-reader-grid > .x-reader-card {
+/* Cards of one size stop growing (420px for people, 460px for articles, 520px for notifications, whose names need
+   about 380px) and sit in the middle of a wider column: a window just short of another column, or of a second one,
+   leaves them centred instead of stretched. */
+html:is(.x-reader-people-page, .x-reader-articles-page, .x-reader-notifications-page)
+    #x-reader-panel .x-reader-grid > .x-reader-card {
     justify-self: center;
     width: 100%;
     max-width: var(--x-reader-card-max);
@@ -233,12 +234,6 @@ html:is(.x-reader-people-page, .x-reader-notifications-page) #x-reader-panel .x-
 
 html.x-reader-people-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 420px; }
 html.x-reader-articles-page #x-reader-panel .x-reader-grid { --x-reader-card-min: 300px; --x-reader-card-max: 460px; }
-
-html.x-reader-articles-page #x-reader-panel .x-reader-grid > .x-reader-card {
-    justify-self: center;
-    width: 100%;
-    max-width: var(--x-reader-card-max);
-}
 
 /* One's own articles: status and time with X's "more" button, the title and the opening lines. Every card is 162px
    high (162px with the 14px gap is a whole number of the grid's 4px rows), so they line up in rows. */

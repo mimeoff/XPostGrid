@@ -358,7 +358,7 @@ function startReader() {
             const found = [];
             for (const node of activePanel.querySelectorAll(selector)) {
                 if (people || articles) {
-                    const person = people ? readPerson(node) : readArticle(node);
+                    const person = readCell(node, people ? readPerson : readArticle);
                     if (person) found.push({ node, key: person.path, person });
                     continue;
                 }
@@ -851,11 +851,7 @@ function startReader() {
             const link = links.find(node => URL.parse(node.href)?.pathname === path);
             if (link) return link.click();
         }
-        if (document.querySelector('header[role="banner"]')) {
-            history.pushState(history.state, '', wanted[0]);
-            dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-            return;
-        }
+        if (document.querySelector('header[role="banner"]')) return goInPage(wanted[0]);
         bridge.send('reader:nav-load', wanted[0]);
     });
     bridge.on('reader:compose', () => {
@@ -1405,6 +1401,52 @@ function makeCard(entry) {
     return card;
 }
 
+// An element for a card of the reader's own design.
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+}
+
+// A card the reader makes itself (people, articles, notifications): focusable, and `activate` runs on a click or on
+// Enter, with the event already kept from X's page.
+function makeWebCard(className, role, activate) {
+    const card = el('div', 'x-reader-card ' + className);
+    card.tabIndex = 0;
+    card.setAttribute('role', role);
+    const run = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        activate(event);
+    };
+    card.addEventListener('click', run);
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target === card) run(event);
+    });
+    return card;
+}
+
+// Reading a cell is redone only when it changed: X calls for a sync on every change to its page, and reading (its
+// text as laid out, its colours, what is visible) has the browser lay the page out. A cell's text and pictures stand
+// for what is read from it.
+const cellReads = new WeakMap();
+function readCell(cell, read) {
+    const fingerprint = cell.textContent + '\u0000' + Array.from(cell.querySelectorAll('img'), image => image.src).join();
+    const cached = cellReads.get(cell);
+    if (cached?.read === read && cached.fingerprint === fingerprint) return cached.value;
+    const value = read(cell);
+    cellReads.set(cell, { read, fingerprint, value });
+    return value;
+}
+
+// The live cell X shows for `path`: the one a card was made from, or another X has rendered for it since.
+function liveCell(path, source, read, selector) {
+    const matches = cell => readCell(cell, read)?.path === path;
+    if (source?.isConnected && matches(source)) return source;
+    return Array.from(document.querySelectorAll(selector)).find(matches);
+}
+
 // A person in one of X's lists of people (X's UserCell), read for a card of the reader's own design.
 function personText(element) {
     if (!element) return '';
@@ -1460,57 +1502,32 @@ function goInPage(path) {
     dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
 }
 
-// The live UserCell of a person, the one the card was made from or another X has rendered for them since.
 function personCell(path, source) {
-    if (source?.isConnected && readPerson(source)?.path === path) return source;
-    return Array.from(document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="UserCell"]'))
-        .find(cell => readPerson(cell)?.path === path);
+    return liveCell(path, source, readPerson, '[data-testid="primaryColumn"] [data-testid="UserCell"]');
 }
 
+// The card opens the profile; its button is X's own (following, unfollowing, which X asks about first, subscribing).
 function makePersonCard(path, sourceCell) {
-    const card = document.createElement('div');
-    card.className = 'x-reader-card x-reader-person';
-    card.dataset.xReaderKey = path;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'link');
-    const open = event => {
-        event.preventDefault();
-        event.stopPropagation();
+    const card = makeWebCard('x-reader-person', 'link', event => {
         const cell = personCell(path, sourceCell());
-        if (cell) cell.click(); else goInPage(path);
-    };
-    card.addEventListener('click', event => {
-        const button = event.target.closest('.x-reader-person-follow');
-        if (!button) return open(event);
-        event.preventDefault();
-        event.stopPropagation();
-        // Following, unfollowing and subscribing are X's own button (unfollowing asks first, in X's dialog).
-        const control = personButton(personCell(path, sourceCell()) || document.createElement('div'));
-        if (control) control.click(); else goInPage(path);
+        const target = event.target.closest('.x-reader-person-follow') ? cell && personButton(cell) : cell;
+        if (target) target.click(); else goInPage(path);
     });
-    card.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && event.target === card) open(event);
-    });
+    card.dataset.xReaderKey = path;
     return card;
 }
 
 function displayPerson(card, person) {
-    const element = (tag, className, text) => {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text) node.textContent = text;
-        return node;
-    };
-    const avatar = element('div', 'x-reader-person-avatar');
+    const avatar = el('div', 'x-reader-person-avatar');
     if (person.avatar) {
-        const image = element('img');
+        const image = el('img');
         image.src = person.avatar;
         image.alt = '';
         image.loading = 'lazy';
         avatar.append(image);
     }
-    const name = element('div', 'x-reader-person-name');
-    name.append(element('span', '', person.name));
+    const name = el('div', 'x-reader-person-name');
+    name.append(el('span', '', person.name));
     if (person.badge) {
         // X's check mark (its path, in its colour: blue, gold or grey).
         const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1520,21 +1537,21 @@ function displayPerson(card, person) {
         badge.innerHTML = '<path fill="currentColor" d="M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z"/>';
         name.append(badge);
     }
-    const handle = element('div', 'x-reader-person-handle', '@' + person.handle);
-    if (person.followsYou) handle.append(element('span', 'x-reader-person-follows-you', person.followsYou));
-    const identity = element('div', 'x-reader-person-identity');
+    const handle = el('div', 'x-reader-person-handle', '@' + person.handle);
+    if (person.followsYou) handle.append(el('span', 'x-reader-person-follows-you', person.followsYou));
+    const identity = el('div', 'x-reader-person-identity');
     identity.append(name, handle);
-    const head = element('div', 'x-reader-person-head');
+    const head = el('div', 'x-reader-person-head');
     head.append(avatar, identity);
     if (person.button) {
-        const button = element('button', 'x-reader-person-follow', person.button.label);
+        const button = el('button', 'x-reader-person-follow', person.button.label);
         button.type = 'button';
         button.dataset.following = String(person.button.following);
         button.setAttribute('aria-label', person.button.label + ' @' + person.handle);
         head.append(button);
     }
     const parts = [head];
-    if (person.bio) parts.push(element('div', 'x-reader-person-bio', person.bio));
+    if (person.bio) parts.push(el('div', 'x-reader-person-bio', person.bio));
     card.setAttribute('aria-label', L(`打开 ${person.name} 的主页`, `Open ${person.name}'s profile`));
     card.replaceChildren(...parts);
 }
@@ -1561,91 +1578,50 @@ function readArticle(cell) {
     return article;
 }
 
-// The live cell of an article in X's list.
-function articleCell(path, source) {
-    if (source?.isConnected && readArticle(source)?.path === path) return source;
-    return Array.from(document.querySelectorAll('main [data-testid="cellInnerDiv"]')).find(cell => readArticle(cell)?.path === path);
-}
-
+// The article opens in the app's detail window, as X's read-only preview (drafts and published ones alike); X's
+// editor is in X's menu for it (delete and so on too), opened by the card's button and placed by it.
 function makeArticleCard(path, sourceCell) {
-    const card = document.createElement('div');
-    card.className = 'x-reader-card x-reader-article';
-    card.dataset.xReaderKey = path;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'link');
-    // The article opens in the app's detail window, as X's read-only preview (drafts and published ones alike); X's
-    // editor is in the card's menu.
-    const open = event => {
-        event.preventDefault();
-        event.stopPropagation();
-        bridge.send('reader:open-article', path.replace(/\/$/, '') + '/preview');
-    };
-    card.addEventListener('click', event => {
+    const card = makeWebCard('x-reader-article', 'link', event => {
         const more = event.target.closest('.x-reader-article-more');
-        if (!more) return open(event);
-        event.preventDefault();
-        event.stopPropagation();
-        // X's menu for the article (delete and so on), placed by the card's button.
-        const button = articleCell(path, sourceCell())?.querySelector('button[aria-label]');
+        if (!more) return bridge.send('reader:open-article', path.replace(/\/$/, '') + '/preview');
+        const button = liveCell(path, sourceCell(), readArticle, 'main [data-testid="cellInnerDiv"]')
+            ?.querySelector('button[aria-label]');
         if (!button) return;
         button.click();
         menuOpenedAt = Date.now();
         document.documentElement.classList.add('x-reader-composer-open');
         placeMenu(more);
     });
-    card.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && event.target === card) open(event);
-    });
+    card.dataset.xReaderKey = path;
     return card;
 }
 
 function displayArticle(card, article) {
-    const element = (tag, className, text) => {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text) node.textContent = text;
-        return node;
-    };
-    const meta = element('div', 'x-reader-article-meta');
-    const status = element('span', 'x-reader-article-status', article.status);
+    const meta = el('div', 'x-reader-article-meta');
+    const status = el('span', 'x-reader-article-status', article.status);
     status.dataset.published = String(article.published);
     meta.append(status);
-    if (article.time) meta.append(element('span', 'x-reader-article-time', article.time));
-    const more = element('button', 'x-reader-article-more');
+    if (article.time) meta.append(el('span', 'x-reader-article-time', article.time));
+    const more = el('button', 'x-reader-article-more');
     more.type = 'button';
     more.setAttribute('aria-label', L('更多', 'More'));
     more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 12c0-1.1.9-2 2-2s2 .9 2 2-.9 2-2 2-2-.9-2-2zm9 2c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm7 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"/></svg>';
     meta.append(more);
-    const parts = [meta, element('div', 'x-reader-article-title', article.title)];
-    if (article.excerpt) parts.push(element('div', 'x-reader-article-excerpt', article.excerpt));
+    const parts = [meta, el('div', 'x-reader-article-title', article.title)];
+    if (article.excerpt) parts.push(el('div', 'x-reader-article-excerpt', article.excerpt));
     card.setAttribute('aria-label', L(`打开文章：${article.title}`, `Open article: ${article.title}`));
     card.replaceChildren(...parts);
 }
 
 // The first card of the articles: a new article, with X's own button (X's editor then opens within the page).
 function makeNewArticleCard() {
-    const card = document.createElement('div');
-    card.className = 'x-reader-card x-reader-article x-reader-article-new';
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', L('撰写新文章', 'Write a new article'));
-    const plus = document.createElement('div');
-    plus.className = 'x-reader-article-plus';
-    plus.textContent = '+';
-    const label = document.createElement('div');
-    label.className = 'x-reader-article-new-label';
-    label.textContent = L('撰写新文章', 'Write a new article');
-    card.append(plus, label);
-    const write = event => {
-        event.preventDefault();
-        event.stopPropagation();
+    const card = makeWebCard('x-reader-article x-reader-article-new', 'button', () => {
         const button = document.querySelector('main [aria-label="create"], main [data-testid="empty_state_button_text"]');
         (button?.closest('button, [role="button"], a') || button)?.click();
-    };
-    card.addEventListener('click', write);
-    card.addEventListener('keydown', event => {
-        if (event.key === 'Enter') write(event);
     });
+    const label = L('撰写新文章', 'Write a new article');
+    card.setAttribute('aria-label', label);
+    card.append(el('div', 'x-reader-article-plus', '+'), el('div', 'x-reader-article-new-label', label));
     return card;
 }
 
@@ -1666,14 +1642,8 @@ function notificationKey(node) {
 }
 
 function makeNotificationCard(node, key, sourceNotification, showOriginal, read) {
-    const card = document.createElement('div');
-    card.className = 'x-reader-card x-reader-notification';
-    card.tabIndex = 0;
-    card.setAttribute('role', 'link');
     const destination = notificationLink(node);
-    function openNotification(event) {
-        event.preventDefault();
-        event.stopPropagation();
+    const card = makeWebCard('x-reader-notification', 'link', () => {
         const source = sourceNotification();
         if (source?.isConnected && notificationKey(source) === key) {
             const target = source.closest('a[href], [role="link"], [role="button"]') || source;
@@ -1687,10 +1657,6 @@ function makeNotificationCard(node, key, sourceNotification, showOriginal, read)
         } else {
             bridge.send('reader:open-notification', url.pathname + url.search + url.hash);
         }
-    }
-    card.addEventListener('click', openNotification);
-    card.addEventListener('keydown', event => {
-        if (event.key === 'Enter') openNotification(event);
     });
     displayNotification(card, node, read);
     return card;

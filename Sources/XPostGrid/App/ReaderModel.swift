@@ -204,10 +204,19 @@ final class ReaderModel: NSObject, ObservableObject {
 
     // MARK: Native cards
 
+    /// A post's path on X, such as /name/status/123.
+    private static func isPostPath(_ path: String) -> Bool {
+        path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil
+    }
+
+    /// Opens an X page in the post sheet, unless the sheet is open already.
+    private func openInSheet(_ path: String, id: String? = nil) {
+        guard post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
+        post = PostRequest(id: id ?? path, url: url)
+    }
+
     func openPost(_ path: String) {
-        guard post == nil, path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
-              let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
-        post = PostRequest(id: path, url: url)
+        if Self.isPostPath(path) { openInSheet(path) }
     }
 
     private var shownPosts = Set<String>()
@@ -269,9 +278,7 @@ final class ReaderModel: NSObject, ObservableObject {
         // X opens a post's analytics over its whole page, which would take the place of the timeline; the post
         // sheet shows them instead, like a post opened from a card.
         if action == "analytics" {
-            guard post == nil, path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
-                  let url = URL(string: path + "/analytics", relativeTo: Self.home)?.absoluteURL else { return }
-            post = PostRequest(id: path + "/analytics", url: url)
+            if Self.isPostPath(path) { openInSheet(path + "/analytics") }
             return
         }
         var args: [Any] = [path, action]
@@ -392,22 +399,17 @@ final class ReaderModel: NSObject, ObservableObject {
             }
         case "reader:reply-post":
             // X's composer for a reply to the post, on a page of its own: the post may be gone from X's timeline.
-            guard let path = args.first as? String, post == nil,
-                  path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
+            guard let path = args.first as? String, post == nil, Self.isPostPath(path),
                   let id = path.split(separator: "/").last,
                   let url = URL(string: "https://x.com/intent/post?in_reply_to=\(id)") else { return }
             post = PostRequest(id: path + "/reply", url: url)
         case "reader:open-post":
-            guard let path = args.first as? String,
-                  path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
-                  post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
-            post = PostRequest(id: path, url: url)
+            if let path = args.first as? String { openPost(path) }
         case "reader:open-article":
             // One's own article, in X's read-only preview.
             guard let path = args.first as? String,
-                  path.range(of: #"^/compose/articles/edit/\d+/preview$"#, options: .regularExpression) != nil,
-                  post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
-            post = PostRequest(id: path, url: url)
+                  path.range(of: #"^/compose/articles/edit/\d+/preview$"#, options: .regularExpression) != nil else { return }
+            openInSheet(path)
         case "reader:posts":
             guard let json = args.first as? String, json.utf8.count <= 20_000_000,
                   var feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
