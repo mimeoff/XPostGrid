@@ -16,7 +16,10 @@ struct NativeFeedView: View {
         GeometryReader { geometry in
             FeedCollection(model: model, cards: model.feed.posts, timeline: model.feed.timeline,
                            topInset: geometry.safeAreaInsets.top, reduceMotion: reduceMotion)
-                .ignoresSafeArea()
+                // The cards scroll under the toolbar (the top inset keeps the first row clear of it), but start
+                // beside the sidebar: macOS 26's sidebar floats over the detail column, and the leading safe area
+                // is its width.
+                .ignoresSafeArea(edges: [.top, .bottom])
         }
         // The first cards fade in as the indicator fades out.
         .opacity(loadingFirstScreen ? 0 : 1)

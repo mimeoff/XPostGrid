@@ -33,7 +33,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - Clicking Reply dims the cards at once while X opens its composer. If X has since dropped the post from its page, X's reply page for it opens in a sheet instead of the post.
 - A post or reply sheet shows a spinner while X loads, then fades in once the post or composer is ready, without X's white page, logo and half-built screens.
 - The topic bar at the top mirrors X's "For you" / "Following" tabs and topics, and scrolls sideways when they do not all fit.
-- The toolbar hides while you scroll down and comes back when you scroll up.
+- The toolbar hides while you scroll down and comes back when you scroll up. The sidebar stays while it is shown, and the cards start beside it rather than under it.
 - Light, dark and follow-the-system appearances.
 
 **Video**
