@@ -61,21 +61,48 @@ struct NativeFeedView: View {
     }
 }
 
-/// Shown in the middle of the window while the first posts load: a spinner and what is happening.
+/// Shown while the first posts load, where they will appear: a spinner like the one X shows over a timeline that
+/// is loading, and under it what is happening when there is something to say.
 private struct FirstLoadIndicator: View {
     let text: String
 
     var body: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text(text.isEmpty ? L("正在加载帖子…", "Loading posts…") : text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            LoadingSpinner()
+            if !text.isEmpty {
+                Text(text)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.2), value: text)
+        .padding(.top, 40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(text.isEmpty ? L("正在加载帖子…", "Loading posts…") : text)
+    }
+}
+
+/// A ring in X's blue with a quarter of it bright, turning once every 0.75s.
+struct LoadingSpinner: View {
+    var size: CGFloat = 30
+    @State private var turning = false
+
+    var body: some View {
+        let blue = Color(red: 29 / 255, green: 155 / 255, blue: 240 / 255)
+        let line = size * 0.125
+        ZStack {
+            Circle().stroke(blue.opacity(0.2), lineWidth: line)
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(blue, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(turning ? 270 : -90))
+        }
+        .frame(width: size, height: size)
+        .animation(.linear(duration: 0.75).repeatForever(autoreverses: false), value: turning)
+        .onAppear { turning = true }
     }
 }
 

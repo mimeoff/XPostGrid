@@ -50,6 +50,10 @@ struct ActionButton: View {
             Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
             if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
         }
+        // A count stays on one line ("5.6万" split into "5.6" and "万" in a narrow column); the space between the
+        // buttons gives way instead.
+        .lineLimit(1)
+        .fixedSize()
         .font(.system(size: 13))
         .foregroundStyle(active ? activeColor : .secondary)
         .padding(.vertical, 3)
