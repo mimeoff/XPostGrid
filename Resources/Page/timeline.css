@@ -222,6 +222,18 @@ html.x-reader-people-page #x-reader-panel .x-reader-grid {
     --x-reader-card-min: 280px;
 }
 
+/* Cards of one size stop growing (420px for people, 520px for notifications, whose names need about 380px) and
+   sit in the middle of a wider column: a window just short of another column, or of a second one, leaves them
+   centred instead of stretched. */
+html:is(.x-reader-people-page, .x-reader-notifications-page) #x-reader-panel .x-reader-grid > .x-reader-card {
+    justify-self: center;
+    width: 100%;
+    max-width: var(--x-reader-card-max);
+}
+
+html.x-reader-people-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 420px; }
+html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 520px; }
+
 #x-reader-panel .x-reader-person {
     box-sizing: border-box;
     height: 122px;
