@@ -214,25 +214,31 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
     overflow: hidden !important;
 }
 
-/* A person in a list of people: avatar, name and handle beside X's follow button, and the bio under them. */
-/* Every person card has the same height (the head and three lines of bio), so the cards line up in rows: 154px
-   with the 14px gap is a whole number of the grid's 4px rows. */
+/* A person in a list of people: avatar, name and handle beside X's follow button, and the bio under them.
+   The people cards are compact and in columns from 280px (about five on a full screen, one on a narrow window).
+   Every card has the same height (the head and two lines of bio), so the cards line up in rows: 122px with the
+   14px gap is a whole number of the grid's 4px rows. A narrow card tightens up further (see the container query). */
+html.x-reader-people-page #x-reader-panel .x-reader-grid {
+    --x-reader-card-min: 280px;
+}
+
 #x-reader-panel .x-reader-person {
     box-sizing: border-box;
-    height: 154px;
-    padding: 14px 16px;
+    height: 122px;
+    padding: 12px 14px;
+    container: person / inline-size;
 }
 
 #x-reader-panel .x-reader-person-head {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
 }
 
 #x-reader-panel .x-reader-person-avatar {
     flex: none;
-    width: 52px;
-    height: 52px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     overflow: hidden;
     background: color-mix(in srgb, var(--reader-text) 10%, transparent);
@@ -254,6 +260,7 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
     display: flex;
     align-items: center;
     gap: 3px;
+    font-size: 14px;
     font-weight: 700;
 }
 
@@ -265,8 +272,8 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
 
 #x-reader-panel .x-reader-person-badge {
     flex: none;
-    width: 17px;
-    height: 17px;
+    width: 16px;
+    height: 16px;
 }
 
 #x-reader-panel .x-reader-person-handle {
@@ -275,7 +282,7 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
     gap: 6px;
     overflow: hidden;
     white-space: nowrap;
-    font-size: 14px;
+    font-size: 13px;
     opacity: .6;
 }
 
@@ -291,10 +298,10 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
     all: unset;
     flex: none;
     box-sizing: border-box;
-    min-width: 76px;
-    padding: 6px 14px;
+    min-width: 64px;
+    padding: 5px 12px;
     border-radius: 999px;
-    font: 600 14px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 600 13px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
     text-align: center;
     cursor: pointer;
     color: var(--reader-bg);
@@ -323,15 +330,22 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tw
 }
 
 #x-reader-panel .x-reader-person-bio {
-    margin: 10px 0 0;
-    font-size: 14px;
-    line-height: 1.45;
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.4;
     white-space: pre-line;
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     overflow: hidden;
+}
+
+/* A narrow card (a narrow window): a smaller picture and button, so the name keeps its room. */
+@container person (max-width: 300px) {
+    #x-reader-panel .x-reader-person-head { gap: 8px; }
+    #x-reader-panel .x-reader-person-avatar { width: 40px; height: 40px; }
+    #x-reader-panel .x-reader-person-follow { min-width: 0; padding: 5px 10px; font-size: 12px; }
 }
 
 #x-reader-panel .x-reader-card [data-x-reader-action] {

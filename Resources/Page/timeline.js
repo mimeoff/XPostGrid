@@ -249,8 +249,9 @@ function startReader() {
         const people = peoplePage(location.pathname);
         // These are shown as web cards even with native cards on (see timeline.css).
         document.documentElement.classList.toggle('x-reader-web-cards-page', webCardsPage(location.pathname));
-        // The notifications' cards all have one size (see timeline.css).
+        // The notifications' and the people cards have sizes of their own (see timeline.css).
         document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
+        document.documentElement.classList.toggle('x-reader-people-page', people);
         const timeline = notifications || people || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
