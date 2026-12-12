@@ -403,6 +403,26 @@ function startReader() {
         if (nativeBottom) loadWhenNearBottom();
         else if (loading) finishLoading();
     });
+    // The app reports the cards on screen once scrolling settles. X's (hidden) page is moved to those posts, so X
+    // has rendered them again by the time one of their buttons is used. Not near the end, where more posts load.
+    bridge.on('reader:native-visible', (_event, paths) => {
+        if (!nativeMode || loading || nativeBottom || !Array.isArray(paths)) return;
+        const shown = new Set(Array.from(
+            document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]'), postPath));
+        const places = [];
+        let present = 0;
+        for (const path of paths.slice(0, 60)) {
+            if (typeof path !== 'string') continue;
+            if (shown.has(path)) present++;
+            const member = postGroups.get(path)?.members.find(item => item.path === path);
+            if (member?.pageY != null) places.push(member.pageY);
+        }
+        if (!places.length || present * 2 >= places.length) return;
+        places.sort((a, b) => a - b);
+        const middle = places[Math.floor(places.length / 2)];
+        window.scrollTo({ top: Math.max(0, middle - window.innerHeight / 2), behavior: 'instant' });
+        scheduleSync();
+    });
     bridge.on('reader:native-action', (_event, path, action, x, y, width, height) => {
         const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
             .find(element => element.dataset.xReaderPath === path);
@@ -466,6 +486,8 @@ function startReader() {
     function loadWhenNearBottom() {
         if (loading || panel.hidden || cards.size === 0 || !nearBottom()) return;
         loading = true;
+        // X's page may have been following cards further up; X fetches more only at the end of its timeline.
+        if (nativeMode) window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
         loadStatus.textContent = location.pathname.startsWith('/notifications')
             ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
         advanceTimeline(5);
@@ -955,9 +977,21 @@ function makeCard(entry) {
         const action = control?.dataset.xReaderAction;
         if (!action) return openPost();
 
-        const run = source => {
+        // X fills in a post's buttons in steps (the bookmark one comes a moment after the rest when it renders a
+        // post again), so wait for this one before falling back to opening the post.
+        const run = (source, waited = 0) => {
+            // X may render the post once more while its buttons fill in: carry on with the new one.
+            if (!source.isConnected) {
+                source = Array.from(document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]'))
+                    .find(node => postPath(node) === path) || source;
+            }
+            if (!source.isConnected || postPath(source) !== path) return openPost();
             const original = actionControls(source)[action];
-            if (!original?.isConnected || !source.contains(original) || postPath(source) !== path) return openPost();
+            if (!original?.isConnected || !source.contains(original)) {
+                if (waited < 3000) setTimeout(() => run(source, waited + 50), 50);
+                else openPost();
+                return;
+            }
             original.click();
             if (menuActions.includes(action)) {
                 menuOpenedAt = Date.now();
@@ -967,11 +1001,13 @@ function makeCard(entry) {
         };
         const source = member.source.deref();
         if (source?.isConnected && postPath(source) === path) return run(source);
-        // X only keeps posts near its scroll position: scroll its (hidden) page back to where this post was and
-        // wait for X to render it again before acting on it.
+        // X only keeps posts near its scroll position. The page follows the cards being read (see
+        // reader:native-visible), so the post is usually still there; otherwise X's (hidden) page is put back where
+        // the post was and the action waits for X to render it again, which can take a few seconds far up a long
+        // timeline. X may still be laying out what comes before it, so the page is put back now and then.
         if (member.pageY == null) return openPost();
-        window.scrollTo({ top: Math.max(0, member.pageY - window.innerHeight / 2), behavior: 'instant' });
         const started = Date.now();
+        let lastJump = 0;
         const find = () => {
             const article = Array.from(document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]'))
                 .find(node => postPath(node) === path);
@@ -979,8 +1015,12 @@ function makeCard(entry) {
                 member.source = new WeakRef(article);
                 return run(article);
             }
-            if (Date.now() - started < 2000) setTimeout(find, 50);
-            else openPost();
+            if (Date.now() - started > 8000) return openPost();
+            if (Date.now() - lastJump > 1500) {
+                window.scrollTo({ top: Math.max(0, member.pageY - window.innerHeight / 2), behavior: 'instant' });
+                lastJump = Date.now();
+            }
+            setTimeout(find, 50);
         };
         find();
     }, true);

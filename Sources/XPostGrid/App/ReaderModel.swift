@@ -174,9 +174,32 @@ final class ReaderModel: NSObject, ObservableObject {
         post = PostRequest(id: path, url: url)
     }
 
+    private var shownPosts = Set<String>()
+    private var shownReport: Task<Void, Never>?
+
+    /// Notes the posts of a card that came into view or left it. Once scrolling settles, the page moves X's
+    /// hidden timeline to them, so their buttons work at once instead of waiting for X to render them again.
+    func cardShown(_ paths: [String], _ shown: Bool) {
+        if shown { shownPosts.formUnion(paths) } else { shownPosts.subtract(paths) }
+        shownReport?.cancel()
+        shownReport = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            self.send("reader:native-visible", [Array(self.shownPosts)])
+        }
+    }
+
     /// Runs a native card's button on its hidden web card. X's composer and menus then appear over the native
     /// cards (the page turns transparent); a menu is placed next to `frame`, in the web view's coordinates.
     func cardAction(_ path: String, _ action: String, frame: CGRect? = nil) {
+        // X opens a post's analytics over its whole page, which would take the place of the timeline; the post
+        // sheet shows them instead, like a post opened from a card.
+        if action == "analytics" {
+            guard post == nil, path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
+                  let url = URL(string: path + "/analytics", relativeTo: Self.home)?.absoluteURL else { return }
+            post = PostRequest(id: path + "/analytics", url: url)
+            return
+        }
         var args: [Any] = [path, action]
         if let frame {
             args += [Double(frame.minX), Double(frame.minY), Double(frame.width), Double(frame.height)]

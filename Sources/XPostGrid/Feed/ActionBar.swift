@@ -39,10 +39,14 @@ struct ActionButton: View {
     var activeSymbol: String?
     var activeColor: Color = .accentColor
     @State private var frame: CGRect?
+    /// Like and bookmark switch as soon as they are clicked; X's own state replaces this once it comes back.
+    @State private var pending: Bool?
+
+    private var switches: Bool { action == "like" || action == "bookmark" }
 
     var body: some View {
         let state = post.actions[action]
-        let active = state?.active ?? false
+        let active = pending ?? state?.active ?? false
         HStack(spacing: 4) {
             Image(systemName: active ? (activeSymbol ?? symbol) : symbol)
             if let count = state?.count, !count.isEmpty { Text(count).monospacedDigit() }
@@ -51,7 +55,21 @@ struct ActionButton: View {
         .foregroundStyle(active ? activeColor : .secondary)
         .padding(.vertical, 3)
         .padding(.horizontal, 2)
-        .cardControl { model.cardAction(post.path, action, frame: frame) }
+        .animation(.snappy(duration: 0.2), value: active)
+        .cardControl {
+            if switches {
+                let target = !active
+                pending = target
+                // Back to X's state if it has not followed in a while (a post far up the timeline can take
+                // X several seconds to render again).
+                Task {
+                    try? await Task.sleep(for: .seconds(12))
+                    if pending == target { pending = nil }
+                }
+            }
+            model.cardAction(post.path, action, frame: frame)
+        }
+        .onChange(of: state?.active) { pending = nil }
         .accessibilityLabel(label)
         .help(label)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("detail")) } action: { frame = $0 }

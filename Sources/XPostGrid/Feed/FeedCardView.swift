@@ -13,6 +13,8 @@ struct FeedCardView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .onAppear { model.cardShown(card.members.map(\.path), true) }
+        .onDisappear { model.cardShown(card.members.map(\.path), false) }
     }
 }
 
