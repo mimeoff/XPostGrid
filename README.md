@@ -45,8 +45,13 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - Simplified and Traditional Chinese are told apart: a Traditional Chinese system gets Traditional Chinese translations.
 - The note under a translated post switches between the translation and the original.
 
+**Sidebar and navigation**
+- The sidebar mirrors X's own left navigation as X shows it to your account (home, explore, notifications, chat, history, creator studio and so on), with its unread counts, and follows X when X changes it. The items from X's "More" menu are listed below.
+- The sidebar and the Post button move within X's page, as X's own links do, instead of loading a new page. This is quicker, and avoids X stopping on its start screen when the app's web view loads it at another address.
+- Notifications ("All" and "Mentions") are shown as cards in columns as well.
+
 **Back to the X website at any time**
-- One click switches between the cards and X's own page. Notifications, messages, bookmarks and lists use the X website directly.
+- One click switches between the cards and X's own page. Messages, history and the other pages without cards use the X website directly.
 - Cards can also be drawn by the web page instead (web card mode), as an alternative to the native cards.
 
 ## Keyboard shortcuts
@@ -77,7 +82,7 @@ Sources/XPostGrid/
   App/                    App entry point, menus, shortcuts and app state
     XPostGridApp.swift
     ReaderModel.swift     App state and messaging with the X page
-    AppTypes.swift        Sidebar destinations, themes, topics
+    AppTypes.swift        Sidebar items and destinations, themes, topics
   Views/                  Window, sidebar, topic bar and post sheet
   Feed/                   Native cards: collection view and masonry layout, card content, images, video
   Web/
@@ -100,6 +105,7 @@ build.sh                  Build script
    It sends only the cards that are new or have changed, numbered so the app can ask for everything again if one is missed. The app keeps the posts in its own archive.
 3. The app draws each card with SwiftUI inside an AppKit collection view, placed by its own masonry layout. Each card's height is measured once for its content and the column width. Changes to cards already on screen wait until scrolling stops. Near the end of the cards the app tells the page to scroll further, so X loads the next page.
 4. Liking, replying, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website.
+5. The page also reads X's left navigation and sends it to the app for the sidebar. A sidebar item clicks the matching link on X's page; a page X has no link for is reached through X's router.
 
 ## License
 
