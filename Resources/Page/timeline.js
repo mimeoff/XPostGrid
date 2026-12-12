@@ -7,6 +7,12 @@ const L = (chinese, english) => uiChinese ? chinese : english;
 const threadSuffix = L('（对话串）', ' (thread)');
 
 const xOrigins = ['https://x.com', 'https://www.x.com'];
+
+// Lists of people: who to follow, and an account's followers and following.
+const peoplePage = path => /^\/i\/connect_people(?:\/|$)/.test(path) ||
+    /^\/[A-Za-z0-9_]{1,15}\/(?:followers|following|verified_followers|followers_you_follow)\/?$/.test(path);
+// Pages whose cards are web cards even while native cards are on: the app draws posts only.
+const webCardsPage = path => /^\/notifications(?:\/|$)/.test(path) || peoplePage(path);
 if (xOrigins.includes(location.origin) && window === window.top) {
     window.addEventListener('DOMContentLoaded', startReader, { once: true });
 }
@@ -211,9 +217,10 @@ function startReader() {
         syncNav();
         const primary = document.querySelector('[data-testid="primaryColumn"]');
         const notifications = /^\/notifications(?:\/|$)/.test(location.pathname);
-        // The notifications are shown as web cards even with native cards on (see timeline.css).
-        document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
-        const timeline = notifications || /^\/home\/?$/.test(location.pathname);
+        const people = peoplePage(location.pathname);
+        // These are shown as web cards even with native cards on (see timeline.css).
+        document.documentElement.classList.toggle('x-reader-web-cards-page', webCardsPage(location.pathname));
+        const timeline = notifications || people || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
         // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
@@ -298,12 +305,18 @@ function startReader() {
         if (enabled && primary) {
             const panelId = activeTab?.getAttribute('aria-controls');
             const activePanel = (panelId && document.getElementById(panelId)) || primary;
-            const selector = notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
+            const selector = people ? '[data-testid="UserCell"]'
+                : notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
             // First every post on X's page is measured, then the cards are written. Measuring a post right after
             // writing the previous one's card made the browser lay out the whole page again for each post, which
             // took most of a second per pass on a long timeline; this way there is one layout per pass.
             const found = [];
             for (const node of activePanel.querySelectorAll(selector)) {
+                if (people) {
+                    const person = readPerson(node);
+                    if (person) found.push({ node, key: person.path, person });
+                    continue;
+                }
                 if (themeChanged) dirtyCards.add(node);
                 const notification = node.matches('[data-testid="notification"]');
                 if (!notification && notifications && node.closest('[data-testid="notification"]')) continue;
@@ -329,9 +342,28 @@ function startReader() {
 
             // The previous post in X's order, so a reply drawn as connected to it joins the same card.
             let previous;
-            for (const { node, key, notification, links, pageY, read } of found) {
+            for (const { node, key, notification, links, pageY, read, person } of found) {
                 if (!key) {
                     previous = undefined;
+                    continue;
+                }
+                if (person) {
+                    const existing = cards.get(key);
+                    if (existing) {
+                        existing.source = new WeakRef(node);
+                        if (existing.signature !== person.signature) {
+                            existing.signature = person.signature;
+                            displayPerson(existing.card, person);
+                        }
+                    } else {
+                        const entry = { source: new WeakRef(node), signature: person.signature };
+                        entry.card = makePersonCard(key, () => entry.source.deref());
+                        displayPerson(entry.card, person);
+                        cards.set(key, entry);
+                        cardsAdded++;
+                        grid.append(entry.card);
+                        cardSizes.observe(entry.card, { box: 'border-box' });
+                    }
                     continue;
                 }
                 if (notification) {
@@ -402,14 +434,15 @@ function startReader() {
         const waitingForPosts = enabled && cards.size === 0 && waitLeft > 0;
         if (waitingForPosts && !waitingShown) {
             waitingShown = true;
-            loadStatus.textContent = notifications ? L('正在加载通知…', 'Loading notifications…') : L('正在加载帖子…', 'Loading posts…');
+            loadStatus.textContent = people ? L('正在加载用户…', 'Loading people…')
+                : notifications ? L('正在加载通知…', 'Loading notifications…') : L('正在加载帖子…', 'Loading posts…');
             clearTimeout(waitingTimer);
             waitingTimer = setTimeout(scheduleSync, waitLeft + 50);
         } else if (!waitingForPosts && waitingShown) {
             waitingShown = false;
             if (!loading) loadStatus.textContent = '';
         }
-        if (nativeMode && !notifications) evictCards();
+        if (nativeMode && !webCardsPage(location.pathname)) evictCards();
         panel.hidden = !enabled || nativeSurface || (cards.size === 0 && !waitingForPosts);
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
         if (!loading && autoFillCount !== cardsAdded && nearBottom()) {
@@ -496,7 +529,7 @@ function startReader() {
 
     function publishNative() {
         if (!nativeMode) return;
-        const visible = !panel.hidden && !/^\/notifications(?:\/|$)/.test(location.pathname);
+        const visible = !panel.hidden && !webCardsPage(location.pathname);
         // X's composer, menus and their dialogs are shown over the native cards by the transparent page.
         const overlay = document.documentElement.classList.contains('x-reader-composer-open');
         if (sentCards.session !== feedSession) {
@@ -555,7 +588,7 @@ function startReader() {
     // on its own). Each such video is paused as it starts: decoding it, and its time counting up under it, had the
     // page and the window drawn again every second while nothing on screen changed.
     function nativeCoversPage() {
-        return nativeMode && !panel.hidden && !/^\/notifications(?:\/|$)/.test(location.pathname) &&
+        return nativeMode && !panel.hidden && !webCardsPage(location.pathname) &&
             !document.documentElement.classList.contains('x-reader-composer-open');
     }
     function pauseCoveredVideos() {
@@ -711,7 +744,8 @@ function startReader() {
         loading = true;
         // X's page may have been following cards further up; X fetches more only at the end of its timeline.
         if (nativeMode) window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
-        loadStatus.textContent = location.pathname.startsWith('/notifications')
+        loadStatus.textContent = peoplePage(location.pathname) ? L('正在加载更多用户…', 'Loading more people…')
+            : location.pathname.startsWith('/notifications')
             ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
         advanceTimeline(5);
     }
@@ -1319,6 +1353,139 @@ function makeCard(entry) {
         }
     });
     return card;
+}
+
+// A person in one of X's lists of people (X's UserCell), read for a card of the reader's own design.
+function personText(element) {
+    if (!element) return '';
+    let text = '';
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.nodeType === Node.TEXT_NODE) text += node.textContent;
+        else if (node.tagName === 'IMG') text += node.alt || '';
+        else if (node.tagName === 'BR') text += '\n';
+    }
+    return text.trim();
+}
+
+// X's button in a cell: follow, unfollow, cancel a request, or (among the creators) subscribe.
+const personButtons = ['-follow', '-unfollow', '-cancel', '-subscribe'];
+function personButton(cell) {
+    return cell.querySelector(personButtons.map(end => `button[data-testid$="${end}"]`).join(', '));
+}
+
+function readPerson(cell) {
+    const handle = cell.querySelector('[data-testid^="UserAvatar-Container-"]')?.dataset.testid.slice('UserAvatar-Container-'.length);
+    if (!handle || !/^[A-Za-z0-9_]{1,15}$/.test(handle)) return null;
+    const path = '/' + handle;
+    const nameLink = Array.from(cell.querySelectorAll('a[href]')).find(link =>
+        URL.parse(link.href)?.pathname === path && !link.querySelector('img') && !link.innerText.trim().startsWith('@'));
+    const badge = cell.querySelector('svg[data-testid="icon-verified"]');
+    const button = personButton(cell);
+    // The bio is the visible text outside the name, handle and button (X keeps a hidden label for the button too).
+    const bio = Array.from(cell.querySelectorAll('[dir="auto"]')).find(node => !node.closest('a, ' +
+        personButtons.map(end => `[data-testid$="${end}"]`).join(', ')) && node.style.display !== 'none' && node.getClientRects().length);
+    // X fills a cell in after adding it: it is read once its name and picture are there.
+    const name = personText(nameLink);
+    const avatar = cell.querySelector('[data-testid^="UserAvatar-Container-"] img')?.src;
+    if (!name || !avatar) return null;
+    const person = {
+        path,
+        handle,
+        name,
+        avatar,
+        badge: badge ? getComputedStyle(badge).color : '',
+        followsYou: cell.querySelector('[data-testid="userFollowIndicator"]')?.innerText.trim() || '',
+        bio: personText(bio).slice(0, 400),
+        button: button ? { label: button.innerText.trim(), following: /-(?:unfollow|cancel)$/.test(button.dataset.testid) } : null
+    };
+    person.signature = JSON.stringify(person);
+    return person;
+}
+
+// Goes to a page within X's page, as X's own links do (a full load stops on X's start screen).
+function goInPage(path) {
+    history.pushState(history.state, '', path);
+    dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+}
+
+// The live UserCell of a person, the one the card was made from or another X has rendered for them since.
+function personCell(path, source) {
+    if (source?.isConnected && readPerson(source)?.path === path) return source;
+    return Array.from(document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="UserCell"]'))
+        .find(cell => readPerson(cell)?.path === path);
+}
+
+function makePersonCard(path, sourceCell) {
+    const card = document.createElement('div');
+    card.className = 'x-reader-card x-reader-person';
+    card.dataset.xReaderKey = path;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'link');
+    const open = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const cell = personCell(path, sourceCell());
+        if (cell) cell.click(); else goInPage(path);
+    };
+    card.addEventListener('click', event => {
+        const button = event.target.closest('.x-reader-person-follow');
+        if (!button) return open(event);
+        event.preventDefault();
+        event.stopPropagation();
+        // Following, unfollowing and subscribing are X's own button (unfollowing asks first, in X's dialog).
+        const control = personButton(personCell(path, sourceCell()) || document.createElement('div'));
+        if (control) control.click(); else goInPage(path);
+    });
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target === card) open(event);
+    });
+    return card;
+}
+
+function displayPerson(card, person) {
+    const element = (tag, className, text) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        return node;
+    };
+    const avatar = element('div', 'x-reader-person-avatar');
+    if (person.avatar) {
+        const image = element('img');
+        image.src = person.avatar;
+        image.alt = '';
+        image.loading = 'lazy';
+        avatar.append(image);
+    }
+    const name = element('div', 'x-reader-person-name');
+    name.append(element('span', '', person.name));
+    if (person.badge) {
+        // X's check mark (its path, in its colour: blue, gold or grey).
+        const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        badge.setAttribute('viewBox', '0 0 22 22');
+        badge.setAttribute('class', 'x-reader-person-badge');
+        badge.style.color = person.badge;
+        badge.innerHTML = '<path fill="currentColor" d="M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z"/>';
+        name.append(badge);
+    }
+    const handle = element('div', 'x-reader-person-handle', '@' + person.handle);
+    if (person.followsYou) handle.append(element('span', 'x-reader-person-follows-you', person.followsYou));
+    const identity = element('div', 'x-reader-person-identity');
+    identity.append(name, handle);
+    const head = element('div', 'x-reader-person-head');
+    head.append(avatar, identity);
+    if (person.button) {
+        const button = element('button', 'x-reader-person-follow', person.button.label);
+        button.type = 'button';
+        button.dataset.following = String(person.button.following);
+        button.setAttribute('aria-label', person.button.label + ' @' + person.handle);
+        head.append(button);
+    }
+    const parts = [head];
+    if (person.bio) parts.push(element('div', 'x-reader-person-bio', person.bio));
+    card.setAttribute('aria-label', L(`打开 ${person.name} 的主页`, `Open ${person.name}'s profile`));
+    card.replaceChildren(...parts);
 }
 
 function notificationLink(node) {

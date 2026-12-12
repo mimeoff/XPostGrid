@@ -49,6 +49,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - The sidebar mirrors X's own left navigation as X shows it to your account (home, explore, notifications, chat, history, creator studio and so on), with its unread counts, and follows X when X changes it. The items from X's "More" menu are listed below.
 - The sidebar and the Post button move within X's page, as X's own links do, instead of loading a new page. This is quicker, and avoids X stopping on its start screen when the app's web view loads it at another address.
 - Notifications ("All" and "Mentions") are shown as cards in columns as well.
+- Who to follow, and any account's followers and following, are shown as people cards in columns: picture, name, check mark, handle, a "Follows you" tag and the bio, with X's own Follow (or Subscribe) button. The button is passed on to X's, so X asks before unfollowing; clicking elsewhere on a card opens the profile within X's page.
 
 **Back to the X website at any time**
 - One click switches between the cards and X's own page. Messages, history and the other pages without cards use the X website directly.
