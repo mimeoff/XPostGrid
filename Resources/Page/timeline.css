@@ -14,18 +14,19 @@
     --reader-border: #dce3e9;
     --reader-text: #18242d;
     --reader-accent: #006f80;
-    /* Liquid Glass look: translucent cards with a bright rim over a softly tinted backdrop. */
-    --glass-fill: rgba(255, 255, 255, .62);
-    --glass-fill-hover: rgba(255, 255, 255, .78);
-    --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .98), rgba(255, 255, 255, .45) 30%,
-        rgba(200, 212, 228, .35) 62%, rgba(255, 255, 255, .85));
-    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -1px 0 rgba(255, 255, 255, .35);
-    --glass-shadow: 0 1px 2px rgba(16, 36, 70, .06), 0 10px 28px -6px rgba(16, 36, 70, .14);
-    --glass-backdrop:
-        radial-gradient(60% 50% at 8% 0%, rgba(120, 170, 255, .30), transparent 70%),
-        radial-gradient(50% 45% at 100% 20%, rgba(255, 168, 214, .22), transparent 70%),
-        radial-gradient(55% 50% at 50% 100%, rgba(120, 228, 214, .22), transparent 70%),
-        #eef2f7;
+    /* The look of the native cards (FeedCardView.swift's CardSurface and backdrop): a surface a touch lighter at the
+       top with a rim brighter where the light comes from and a close and a wide shadow, over a calm, nearly neutral
+       page with a trace of blue at the top. The card under the pointer turns to glass. */
+    --card-fill: linear-gradient(#fff, rgb(248, 249, 251));
+    --card-sheen: linear-gradient(transparent, transparent);
+    --card-rim: linear-gradient(rgba(0, 0, 0, .05), rgba(0, 0, 0, .07), rgba(0, 0, 0, .11));
+    --card-shadow: 0 7px 22px rgba(0, 0, 0, .075), 0 1px 2px rgba(0, 0, 0, .06);
+    --glass-fill: rgba(255, 255, 255, .5);
+    --glass-rim: linear-gradient(160deg, #fff, rgba(255, 255, 255, .5) 35%, rgba(255, 255, 255, .35) 65%,
+        rgba(255, 255, 255, .9));
+    --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, .9), inset 0 -1px 1px rgba(255, 255, 255, .4);
+    --glass-shadow: 0 10px 30px rgba(0, 0, 0, .1), 0 1px 3px rgba(0, 0, 0, .06);
+    --glass-backdrop: linear-gradient(rgba(0, 122, 255, .05), transparent 50%), rgb(240, 241, 244);
     background: var(--glass-backdrop);
     color: var(--reader-text);
     font: 15px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
@@ -43,17 +44,16 @@
     --reader-border: #2a3742;
     --reader-text: #edf2f6;
     --reader-accent: #36d6e8;
-    --glass-fill: rgba(30, 37, 48, .58);
-    --glass-fill-hover: rgba(38, 46, 60, .7);
-    --glass-rim: linear-gradient(150deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .08) 32%,
-        rgba(255, 255, 255, .03) 64%, rgba(255, 255, 255, .2));
-    --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, .14), inset 0 -1px 0 rgba(255, 255, 255, .04);
-    --glass-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px -8px rgba(0, 0, 0, .55);
-    --glass-backdrop:
-        radial-gradient(60% 50% at 8% 0%, rgba(64, 112, 255, .22), transparent 70%),
-        radial-gradient(50% 45% at 100% 20%, rgba(176, 84, 255, .14), transparent 70%),
-        radial-gradient(55% 50% at 50% 100%, rgba(32, 196, 196, .12), transparent 70%),
-        #0a0f15;
+    --card-fill: linear-gradient(rgb(44, 45, 49), rgb(31, 32, 35));
+    --card-sheen: linear-gradient(rgba(255, 255, 255, .05), transparent 30px);
+    --card-rim: linear-gradient(rgba(255, 255, 255, .2), rgba(255, 255, 255, .07), rgba(255, 255, 255, .04));
+    --card-shadow: 0 7px 22px rgba(0, 0, 0, .4), 0 1px 2px rgba(0, 0, 0, .45);
+    --glass-fill: rgba(255, 255, 255, .07);
+    --glass-rim: linear-gradient(160deg, rgba(255, 255, 255, .45), rgba(255, 255, 255, .12) 35%,
+        rgba(255, 255, 255, .06) 65%, rgba(255, 255, 255, .3));
+    --glass-highlight: inset 0 1px 1px rgba(255, 255, 255, .18), inset 0 -1px 1px rgba(255, 255, 255, .06);
+    --glass-shadow: 0 12px 34px rgba(0, 0, 0, .45), 0 1px 3px rgba(0, 0, 0, .4);
+    --glass-backdrop: linear-gradient(rgba(0, 122, 255, .07), transparent 50%), rgb(17, 18, 21);
 }
 
 /* Each copy records the theme of its colours. One that does not match yet (until it is recoloured) is inverted. */
@@ -78,36 +78,63 @@
     column-gap: var(--x-reader-gap);
 }
 
+/* The card draws its surface and its glass on two layers under its content, so going from one to the other can fade
+   (gradients do not). The glass blurs what is behind it only while it shows: on every card it held up scrolling. */
 #x-reader-panel .x-reader-card {
+    position: relative;
+    isolation: isolate;
     color: inherit;
     font: inherit;
-    /* The rim is a gradient border: the fill is painted inside the padding box, the rim on the border box. */
-    border: 1px solid transparent;
-    background:
-        linear-gradient(var(--glass-fill), var(--glass-fill)) padding-box,
-        var(--glass-rim) border-box;
-    box-shadow: var(--glass-highlight), var(--glass-shadow);
+    border: 0;
+    background: none;
+    box-shadow: var(--card-shadow);
     border-radius: 16px;
     cursor: pointer;
-    transition: background .2s ease, box-shadow .2s ease, translate .2s ease;
+    transition: box-shadow .25s ease;
 }
 
-#x-reader-panel .x-reader-card:hover {
-    background:
-        linear-gradient(var(--glass-fill-hover), var(--glass-fill-hover)) padding-box,
-        var(--glass-rim) border-box;
-    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 1px color-mix(in srgb, var(--reader-accent) 35%, transparent);
-    translate: 0 -1px;
+#x-reader-panel .x-reader-card::before,
+#x-reader-panel .x-reader-card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    box-sizing: border-box;
+    /* The rim is a gradient border: the fill is painted inside the padding box, the rim on the border box. */
+    border: 1px solid transparent;
+    border-radius: inherit;
+    pointer-events: none;
+    transition: opacity .25s ease;
+}
+
+#x-reader-panel .x-reader-card::before {
+    background: var(--card-sheen) padding-box, var(--card-fill) padding-box, var(--card-rim) border-box;
+}
+
+#x-reader-panel .x-reader-card::after {
+    opacity: 0;
+    background: linear-gradient(var(--glass-fill), var(--glass-fill)) padding-box, var(--glass-rim) border-box;
+    box-shadow: var(--glass-highlight);
+}
+
+#x-reader-panel .x-reader-card:hover { box-shadow: var(--glass-shadow); }
+#x-reader-panel .x-reader-card:hover::before { opacity: 0; }
+
+#x-reader-panel .x-reader-card:hover::after {
+    opacity: 1;
+    -webkit-backdrop-filter: blur(24px) saturate(1.8);
+    backdrop-filter: blur(24px) saturate(1.8);
 }
 
 #x-reader-panel .x-reader-card:focus-visible {
     outline: none;
-    box-shadow: var(--glass-highlight), var(--glass-shadow), 0 0 0 2px var(--reader-accent);
+    box-shadow: var(--card-shadow), 0 0 0 2px var(--reader-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #x-reader-panel .x-reader-card { transition: none; }
-    #x-reader-panel .x-reader-card:hover { translate: none; }
+    #x-reader-panel .x-reader-card,
+    #x-reader-panel .x-reader-card::before,
+    #x-reader-panel .x-reader-card::after { transition: none; }
 }
 
 #x-reader-panel .x-reader-card {
@@ -152,17 +179,22 @@
     min-height: 72px;
 }
 
-/* The notifications' cards, like the people cards, are all 154px high and line up in rows. A reply shows two lines
-   of its text, which leaves room for its actions; whatever is still longer fades out at the bottom. */
+/* The notifications' cards are all 126px high and line up in rows (126px with the 14px gap is a whole number of the
+   grid's 4px rows). A reply shows one line of its text, without the note under a translation (the post, opened,
+   has it), which leaves room for its actions; whatever is still longer fades out at the bottom. Narrower columns cut X's names short in its notifications. */
 html.x-reader-notifications-page #x-reader-panel .x-reader-grid > .x-reader-card {
     box-sizing: border-box;
-    height: 154px;
+    height: 126px;
 }
 
 html.x-reader-notifications-page #x-reader-panel .x-reader-grid > .x-reader-card > .x-reader-card-content {
     height: 100%;
     overflow: hidden;
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+}
+
+html.x-reader-notifications-page #x-reader-panel .x-reader-card .x-reader-translated {
+    display: none;
 }
 
 html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-x-reader-reply-to] > div {
@@ -178,7 +210,7 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-x-reader-r
 html.x-reader-notifications-page #x-reader-panel .x-reader-card [data-testid="tweetText"] {
     display: -webkit-box !important;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: 1;
     overflow: hidden !important;
 }
 
