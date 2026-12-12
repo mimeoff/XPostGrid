@@ -208,6 +208,7 @@ function startReader() {
         }
         const overlay = composerOverlay || composerRequestedAt > 0 || (menuOpenedAt > 0 && timeline);
         document.documentElement.classList.toggle('x-reader-composer-open', overlay);
+        if (!overlay) pauseCoveredVideos();
         // Until X's own backdrop is there, the page dims the cards itself, so the click shows at once.
         document.documentElement.classList.toggle('x-reader-composer-pending', overlay && !menuOpenedAt &&
             !document.querySelector('#layers [data-testid="mask"]'));
@@ -519,6 +520,25 @@ function startReader() {
         }, 0));
     };
 
+    // While the native cards cover the page, X's own videos are not seen, yet X plays the ones in its view (muted,
+    // on its own). Each such video is paused as it starts: decoding it, and its time counting up under it, had the
+    // page and the window drawn again every second while nothing on screen changed.
+    function nativeCoversPage() {
+        return nativeMode && !panel.hidden && !/^\/notifications(?:\/|$)/.test(location.pathname) &&
+            !document.documentElement.classList.contains('x-reader-composer-open');
+    }
+    function pauseCoveredVideos() {
+        if (!nativeCoversPage()) return;
+        for (const video of document.querySelectorAll('video')) {
+            if (!video.paused && !panel.contains(video)) video.pause();
+        }
+    }
+    for (const type of ['play', 'playing']) {
+        document.addEventListener(type, event => {
+            if (event.target instanceof HTMLVideoElement) pauseCoveredVideos();
+        }, true);
+    }
+
     function setNativeMode(on) {
         nativeMode = Boolean(on);
         nativeBottom = null;
@@ -526,6 +546,7 @@ function startReader() {
         // The app may have dropped what it had (e.g. native cards turned off and on): everything is sent again.
         sentCards = new Map();
         document.documentElement.classList.toggle('x-reader-native', nativeMode);
+        pauseCoveredVideos();
         scheduleSync();
     }
 
@@ -1295,6 +1316,14 @@ function displayNotification(card, node, read) {
 // What copying a post or notification needs to read from X's page, read in one go before any card is written.
 // The signature covers what a card shows (text and counts, pictures, button states, theme), so a post X merely
 // rendered again is not copied again.
+/// The post's text without what X shows over its videos (the time counting up while one plays), which changes every
+/// second and would have the card copied again each time.
+function textWithoutVideoTimes(node) {
+    let text = node.textContent;
+    for (const video of node.querySelectorAll('[data-testid="videoComponent"]')) text = text.replace(video.textContent, '');
+    return text;
+}
+
 function readSource(node, theme, notification) {
     const states = Array.from(node.querySelectorAll(
         '[data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], ' +
@@ -1306,7 +1335,7 @@ function readSource(node, theme, notification) {
         color: getComputedStyle(node).color,
         label: notification ? node.innerText.trim().slice(0, 160)
             : node.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim() || '',
-        signature: [theme, node.textContent, states.join(), media.join()].join('\u0000')
+        signature: [theme, textWithoutVideoTimes(node), states.join(), media.join()].join('\u0000')
     };
 }
 

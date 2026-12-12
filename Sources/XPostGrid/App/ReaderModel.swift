@@ -9,7 +9,7 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var moreItems: [String] = []
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
-    @Published private(set) var cardsEnabled = true
+    @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
     @Published var post: PostRequest?
     /// Set while the system should offer a translation language pack download.
     @Published var translationDownload: TranslationSession.Configuration?
@@ -33,19 +33,40 @@ final class ReaderModel: NSObject, ObservableObject {
         didSet {
             UserDefaults.standard.set(nativeCards, forKey: "nativeCards")
             send("reader:native-mode", [nativeCards])
+            coverChanged()
         }
     }
     /// What the page script last sent for the native cards.
     /// From launch until the first posts arrive: the native cards show placeholders over the still blank page.
     /// Ends early when X goes somewhere else (sign-in) or takes too long, so its page is never hidden for good.
-    @Published private(set) var startingUp = true
+    @Published private(set) var startingUp = true { didSet { coverChanged() } }
     @Published private(set) var feed = Feed() {
         didSet {
             if startingUp, feed.visible, !feed.posts.isEmpty { startingUp = false }
             // Transparent only while X's composer or a menu floats over the native cards: X's page fails to
             // start ("Something went wrong") when the web view is transparent from the beginning.
             if feed.overlay != oldValue.overlay { webView.setValue(!feed.overlay, forKey: "drawsBackground") }
+            coverChanged()
         }
+    }
+
+    /// The native cards cover X's page: nothing of the page is seen until X's composer or a menu opens over them,
+    /// or the page itself is shown.
+    var nativeCoversPage: Bool {
+        nativeCards && cardsEnabled && (feed.visible || startingUp) && !feed.overlay
+    }
+    private var pageCovered = false
+
+    /// While the page is covered it keeps running (reading posts, loading more) but shows nothing: WebKit starts no
+    /// media in it (X plays the videos in its view on its own, which decoded frames no one saw), and the web view is
+    /// fully transparent, so what X changes in the page in the background (a video's first frame, new posts
+    /// loading, images) does not have the whole window composited again.
+    private func coverChanged() {
+        let covered = nativeCoversPage
+        guard covered != pageCovered else { return }
+        pageCovered = covered
+        webView.alphaValue = covered ? 0 : 1
+        webView.setAllMediaPlaybackSuspended(covered)
     }
 
     let webView: WKWebView

@@ -13,7 +13,8 @@ enum DebugProbe {
 
     static func start(feed: WKWebView) {
         guard let directory = ProcessInfo.processInfo.environment["XPOSTGRID_PROBE_DIR"] else { return }
-        frames = FrameMonitor()
+        // Counting frames keeps a display link running, which wakes the GPU by itself: only when asked for.
+        if ProcessInfo.processInfo.environment["XPOSTGRID_FRAMES"] != nil { frames = FrameMonitor() }
         let input = URL(fileURLWithPath: directory).appendingPathComponent("in.js")
         let output = URL(fileURLWithPath: directory).appendingPathComponent("out.txt")
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
