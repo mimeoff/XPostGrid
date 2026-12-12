@@ -6,7 +6,7 @@ An X (Twitter) reader for macOS that lays your timeline out as a multi-column ma
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/timeline-dark.jpg">
-  <img src="docs/screenshots/timeline-light.jpg" alt="XPostGrid showing an X timeline as a four-column grid of Liquid Glass cards">
+  <img src="docs/screenshots/timeline-light.jpg" alt="XPostGrid showing an X timeline as a four-column grid of cards">
 </picture>
 
 <sub>Names, handles, avatars, links and images in this screenshot are blurred.</sub>
@@ -24,10 +24,13 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - Consecutive posts in a thread are shown together in one card.
 - Images, videos, GIFs, link previews and quoted posts appear right in the card.
 - More posts load automatically as you scroll down. Images load only when their card comes on screen and are kept in a memory cache.
-- On first launch, a small loading indicator sits in the middle until the posts arrive, then the cards fade in.
+- Smooth scrolling through long timelines: the cards scroll in an AppKit collection view, and each card is laid out and drawn once rather than on every frame.
+- The app keeps the posts you have scrolled past (up to 3,000), while the hidden X page keeps only about 100. A button on a post far up the timeline still works: the app brings the post back on the X page first.
+- While the first posts load, a spinner like X's turns at the top of the feed; then the cards fade in.
 
 **Native interface (macOS 26 Liquid Glass)**
-- Cards, the toolbar and the topic buttons all use Liquid Glass.
+- The toolbar, the topic buttons and the video controls use Liquid Glass. The cards have a translucent surface with a light rim and a soft shadow that looks like the glass but is drawn once, so it costs nothing while scrolling.
+- Clicking Reply dims the cards at once while X opens its composer.
 - The topic bar at the top mirrors X's "For you" / "Following" tabs and topics, and scrolls sideways when they do not all fit.
 - The toolbar hides while you scroll down and comes back when you scroll up.
 - Light, dark and follow-the-system appearances.
@@ -75,7 +78,7 @@ Sources/XPostGrid/
     ReaderModel.swift     App state and messaging with the X page
     AppTypes.swift        Sidebar destinations, themes, topics
   Views/                  Window, sidebar, topic bar and post sheet
-  Feed/                   Native cards: masonry layout, card content, images, video
+  Feed/                   Native cards: collection view and masonry layout, card content, images, video
   Web/
     PageScripts.swift     Scripts and helpers injected into the X page
   Translation/            Apple on-device translation and Google Translate
@@ -93,7 +96,8 @@ build.sh                  Build script
 
 1. The app opens `x.com` in a WebView and keeps you signed in.
 2. The injected `timeline.js` reads the posts on X's timeline (author, text, images, video, links, quoted posts and counts) and hands them to the app as card data.
-3. The app draws the cards with SwiftUI. Near the end of the cards it tells the page to scroll further, so X loads the next page.
+   It sends only the cards that are new or have changed, numbered so the app can ask for everything again if one is missed. The app keeps the posts in its own archive.
+3. The app draws each card with SwiftUI inside an AppKit collection view, placed by its own masonry layout. Each card's height is measured once for its content and the column width. Changes to cards already on screen wait until scrolling stops. Near the end of the cards the app tells the page to scroll further, so X loads the next page.
 4. Liking, replying, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website.
 
 ## License
