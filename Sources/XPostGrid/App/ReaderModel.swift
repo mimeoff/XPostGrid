@@ -176,7 +176,43 @@ final class ReaderModel: NSObject, ObservableObject {
 
     private var shownPosts = Set<String>()
     private var archive = FeedArchive()
+    /// Cards the page sent that are not shown yet: changes to cards already shown wait here while the feed scrolls
+    /// (a change lays the feed out again, which would hold up the scrolling), one entry per card.
+    private var pendingCards: [FeedCard] = []
+    private var lastSeq = 0
+    private var lastScroll = Date.distantPast
+    private var pendingFlush: Task<Void, Never>?
+    private var scrolling: Bool { Date().timeIntervalSince(lastScroll) < 0.3 }
+
+    /// Called on every frame of scrolling the native feed; only notes the time.
+    func noteScroll() {
+        lastScroll = Date()
+    }
     private var shownReport: Task<Void, Never>?
+
+    /// Keeps cards for later, the latest version of each, and shows them once scrolling has stopped.
+    private func queue(_ cards: [FeedCard]) {
+        for card in cards {
+            if let index = pendingCards.firstIndex(where: { $0.id == card.id }) {
+                pendingCards[index] = card
+            } else {
+                pendingCards.append(card)
+            }
+        }
+        guard pendingFlush == nil else { return }
+        pendingFlush = Task { [weak self] in
+            while let self, self.scrolling {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard let self else { return }
+            self.pendingFlush = nil
+            guard !self.pendingCards.isEmpty, self.feed.visible else { return }
+            var feed = self.feed
+            feed.posts = self.archive.merge(self.pendingCards, session: self.archive.session)
+            self.pendingCards = []
+            if feed != self.feed { self.feed = feed }
+        }
+    }
 
     /// Notes the posts of a card that came into view or left it. Once scrolling settles, the page moves X's
     /// hidden timeline to them, so their buttons work at once instead of waiting for X to render them again.
@@ -313,10 +349,31 @@ final class ReaderModel: NSObject, ObservableObject {
         case "reader:posts":
             guard let json = args.first as? String, json.utf8.count <= 20_000_000,
                   var feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
+            let newSession = feed.session != archive.session
+            if newSession {
+                pendingCards = []
+            } else if feed.seq != lastSeq + 1 {
+                // A message went missing: the page sends all its cards again (this one is still taken in).
+                send("reader:native-resync")
+            }
+            lastSeq = feed.seq
+            feed.seq = 0
+            let incoming = feed.posts
             // Not visible (e.g. notifications): nothing is shown, but the kept posts stay for coming back.
-            if feed.visible { feed.posts = archive.merge(feed.posts, session: feed.session) }
+            if feed.visible {
+                // New cards (more posts at the end) are shown at once; changes to cards already shown wait while
+                // the feed scrolls, and are shown together once it stops.
+                if newSession || !scrolling || incoming.contains(where: { !archive.holds($0) }) {
+                    feed.posts = archive.merge(pendingCards + incoming, session: feed.session)
+                    pendingCards = []
+                } else {
+                    queue(incoming)
+                    feed.posts = archive.merge([], session: feed.session)
+                }
+            }
             let loadEnded = !self.feed.status.isEmpty && feed.status.isEmpty
-            self.feed = feed
+            // Nothing that is shown changed (e.g. only cards that were the same again): the feed is left alone.
+            if feed != self.feed { self.feed = feed }
             if loadEnded, nearBottom == true {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -447,6 +504,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
         // so the native cards wait for the new ones instead of offering posts that can no longer be acted on.
         feed = Feed(status: L("X 网页已重新启动，正在重新加载…", "X's page restarted; reloading…"))
         archive = FeedArchive()
+        pendingCards = []
         shownPosts.removeAll()
         webView.reload()
     }

@@ -8,7 +8,9 @@ struct NativeFeedView: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var layout = ColumnLayout()
     /// Where the scrolling last changed direction; the toolbar hides or comes back once it has moved far enough.
-    @State private var scrollTurn: CGFloat = 0
+    /// Not state: it changes on every frame of scrolling, and as state it would work out the whole feed again
+    /// each time.
+    @State private var scroll = ScrollTracking()
 
     /// Column sizes for the window's width: one full-width column on a narrow window, more columns of
     /// 340–560pt as it widens, and on a very wide window the columns stop growing and sit in the middle.
@@ -52,6 +54,7 @@ struct NativeFeedView: View {
                                     LazyVStack(spacing: spacing) {
                                         ForEach(cards) { card in
                                             FeedCardView(card: card, model: model)
+                                                .equatable()
                                                 .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 8)))
                                         }
                                     }
@@ -103,22 +106,24 @@ struct NativeFeedView: View {
     /// Scrolling down hides the toolbar to give the cards the whole window; scrolling back up (or reaching the top)
     /// brings it back. Small movements either way are ignored, so it does not flicker.
     private func toolbarFollowsScroll(from old: CGFloat, to new: CGFloat) {
+        model.noteScroll()
+        let scroll = self.scroll
         if new < 24 {
-            scrollTurn = new
+            scroll.turn = new
             model.setToolbarHidden(false)
             return
         }
         let delta = new - old
         if delta == 0 { return }
         if Date().timeIntervalSince(model.toolbarChanged) < 0.5 {
-            scrollTurn = new
+            scroll.turn = new
             return
         }
         // A change of direction starts a new run.
-        if (delta > 0) != (old > scrollTurn) { scrollTurn = old }
-        if new - scrollTurn > 48 {
+        if (delta > 0) != (old > scroll.turn) { scroll.turn = old }
+        if new - scroll.turn > 48 {
             model.setToolbarHidden(true)
-        } else if scrollTurn - new > 48 {
+        } else if scroll.turn - new > 48 {
             model.setToolbarHidden(false)
         }
     }
@@ -186,6 +191,10 @@ private struct FirstLoadIndicator: View {
         .glassEffect(.regular, in: .capsule)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
+
+final class ScrollTracking {
+    var turn: CGFloat = 0
 }
 
 /// Remembers the column of each card until the number of columns or the timeline changes, and each card's

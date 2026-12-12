@@ -1,5 +1,6 @@
 #if DEBUG_PROBE
-import Foundation
+import AppKit
+import QuartzCore
 import WebKit
 
 /// Debug builds only (./build.sh --debug-probe): runs JavaScript dropped into $XPOSTGRID_PROBE_DIR/in.js
@@ -8,8 +9,11 @@ import WebKit
 enum DebugProbe {
     private static var timer: Timer?
 
+    private static var frames: FrameMonitor?
+
     static func start(feed: WKWebView) {
         guard let directory = ProcessInfo.processInfo.environment["XPOSTGRID_PROBE_DIR"] else { return }
+        frames = FrameMonitor()
         let input = URL(fileURLWithPath: directory).appendingPathComponent("in.js")
         let output = URL(fileURLWithPath: directory).appendingPathComponent("out.txt")
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
@@ -26,6 +30,39 @@ enum DebugProbe {
                     try? text.write(to: output, atomically: true, encoding: .utf8)
                 }
             }
+        }
+    }
+}
+/// Prints every two seconds how many frames the main screen showed and how many came late (over 25 ms apart).
+@MainActor
+final class FrameMonitor: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var count = 0
+    private var late = 0
+    private var worst: CFTimeInterval = 0
+    private var window: CFTimeInterval = 0
+
+    override init() {
+        super.init()
+        link = NSScreen.main?.displayLink(target: self, selector: #selector(tick(_:)))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = link.timestamp
+        if last > 0 {
+            let gap = now - last
+            count += 1
+            if gap > 0.025 { late += 1 }
+            worst = max(worst, gap)
+        }
+        last = now
+        if window == 0 { window = now }
+        if now - window >= 2 {
+            print("FRAMES \(count) late \(late) worst \(Int(worst * 1000))ms")
+            fflush(stdout)
+            count = 0; late = 0; worst = 0; window = now
         }
     }
 }

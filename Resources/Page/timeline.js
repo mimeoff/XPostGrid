@@ -200,8 +200,17 @@ function startReader() {
             Date.now() - menuOpenedAt > 1000) {
             menuOpenedAt = 0;
         }
-        const overlay = composerOverlay || (menuOpenedAt > 0 && timeline);
+        // A reply asked for from a card counts as open from the click on, until X's composer takes over (or does not
+        // come at all), so the app can show it at once instead of after X has routed and rendered it.
+        if (composerRequestedAt && (Date.now() - composerRequestedAt > 2500 ||
+            (composerOverlay && document.querySelector('#layers [data-testid="mask"]')))) {
+            composerRequestedAt = 0;
+        }
+        const overlay = composerOverlay || composerRequestedAt > 0 || (menuOpenedAt > 0 && timeline);
         document.documentElement.classList.toggle('x-reader-composer-open', overlay);
+        // Until X's own backdrop is there, the page dims the cards itself, so the click shows at once.
+        document.documentElement.classList.toggle('x-reader-composer-pending', overlay && !menuOpenedAt &&
+            !document.querySelector('#layers [data-testid="mask"]'));
         if (overlay) {
             finishLoading();
             panel.hidden = false;
@@ -446,30 +455,76 @@ function startReader() {
         }, firstScreen ? 50 : 150);
     }
 
+    // The app keeps every card it was sent, so only cards that are new or changed since the last message are
+    // sent: the cards as last sent, by id, as their members' data (unchanged objects mean an unchanged card) and
+    // as JSON (for members read again with the same content).
+    let sentCards = new Map();
+    // Numbers the messages, so the app can tell if it missed one and ask for everything again.
+    let sentSeq = 0;
+
     function publishNative() {
         if (!nativeMode) return;
         const visible = !panel.hidden && !/^\/notifications(?:\/|$)/.test(location.pathname);
         // X's composer, menus and their dialogs are shown over the native cards by the transparent page.
         const overlay = document.documentElement.classList.contains('x-reader-composer-open');
-        const posts = visible ? Array.from(grid.children)
-            .filter(card => card.classList.contains('x-reader-card') && !card.classList.contains('x-reader-notification'))
-            .map(card => {
+        if (sentCards.session !== feedSession) {
+            sentCards = new Map();
+            sentCards.session = feedSession;
+        }
+        const posts = [];
+        if (visible) {
+            for (const card of grid.children) {
+                if (!card.classList.contains('x-reader-card') || card.classList.contains('x-reader-notification')) continue;
                 const members = Array.from(card.querySelectorAll(':scope > .x-reader-card-content[data-x-reader-path]'))
                     .map(cachedNativePost);
-                return { id: members[0]?.path || '', members };
-            })
-            .filter(card => card.id) : [];
-        const payload = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '',
-            session: feedSession, posts });
-        if (payload === lastPayload) return;
-        lastPayload = payload;
-        bridge.send('reader:posts', payload);
+                const id = members[0]?.path;
+                if (!id) continue;
+                const sent = sentCards.get(id);
+                if (sent && sent.members.length === members.length && sent.members.every((member, index) => member === members[index])) {
+                    continue;
+                }
+                const json = JSON.stringify(members);
+                sentCards.set(id, { members, json });
+                if (sent?.json !== json) posts.push({ id, members });
+            }
+        }
+        const state = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '',
+            session: feedSession });
+        if (!posts.length && state === lastPayload) return;
+        lastPayload = state;
+        bridge.send('reader:posts', JSON.stringify({ visible, overlay, status: loadStatus.textContent || '',
+            timeline: timelineKey || '', session: feedSession, seq: ++sentSeq, posts }));
     }
+
+    bridge.on('reader:native-resync', () => {
+        sentCards = new Map();
+        lastPayload = '';
+        publishNative();
+    });
+
+    // Called by a card when its reply button is used. The page turns transparent and dims the cards, and once
+    // that has been painted the app is told and `then` goes on to X's button: X then keeps the page busy for a
+    // moment while it routes and renders its composer, and the dimmed page shows the click meanwhile. Called
+    // with false when the card opens the post instead.
+    requestComposer = (on = true, then = () => {}) => {
+        composerRequestedAt = on ? Date.now() : 0;
+        if (!on) return scheduleSync();
+        document.documentElement.classList.add('x-reader-composer-open', 'x-reader-composer-pending');
+        requestAnimationFrame(() => setTimeout(() => {
+            clearTimeout(publishTimer);
+            publishTimer = undefined;
+            publishNative();
+            setTimeout(scheduleSync, 2600);
+            then();
+        }, 0));
+    };
 
     function setNativeMode(on) {
         nativeMode = Boolean(on);
         nativeBottom = null;
         lastPayload = '';
+        // The app may have dropped what it had (e.g. native cards turned off and on): everything is sent again.
+        sentCards = new Map();
         document.documentElement.classList.toggle('x-reader-native', nativeMode);
         scheduleSync();
     }
@@ -991,6 +1046,9 @@ function nativePost(copy) {
 
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
+// When a reply was asked for from a card, until X's composer is open; 0 otherwise.
+let composerRequestedAt = 0;
+let requestComposer = () => {};
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 
@@ -1106,10 +1164,13 @@ function makeCard(entry) {
         }) || entry.members[0];
         if (!member) return;
         const path = member.path;
-        const openPost = () => bridge.send('reader:open-post', path);
         const control = event.target.closest('[data-x-reader-action]');
         const anchor = nativeAnchor || control;
         const action = control?.dataset.xReaderAction;
+        const openPost = () => {
+            if (action === 'reply') requestComposer(false);
+            bridge.send('reader:open-post', path);
+        };
         if (!action) return openPost();
 
         // X fills in a post's buttons in steps (the bookmark one comes a moment after the rest when it renders a
@@ -1134,6 +1195,15 @@ function makeCard(entry) {
                 placeMenu(anchor);
             }
         };
+        // X takes a moment to route to its composer and render it (longer if the post must be found first).
+        if (action === 'reply' && !event.xReaderComposer) {
+            requestComposer(true, () => {
+                const again = new MouseEvent('click', event);
+                again.xReaderComposer = true;
+                control.dispatchEvent(again);
+            });
+            return;
+        }
         const source = member.source.deref();
         if (source?.isConnected && postPath(source) === path) return run(source);
         // X only keeps posts near its scroll position. The page follows the cards being read (see

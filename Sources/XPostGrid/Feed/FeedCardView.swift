@@ -1,8 +1,14 @@
 import SwiftUI
 
-struct FeedCardView: View {
+struct FeedCardView: View, Equatable {
     let card: FeedCard
     let model: ReaderModel
+
+    /// The model is the same for every card; only the card's content decides whether it is drawn again when the
+    /// feed changes.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.card == rhs.card
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -12,7 +18,7 @@ struct FeedCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .background { CardSurface() }
         .onAppear { model.cardShown(card.members.map(\.path), true) }
         .onDisappear { model.cardShown(card.members.map(\.path), false) }
     }
@@ -26,16 +32,8 @@ struct FeedPostView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 4) {
-                Avatar(url: post.avatar, size: 40)
-                if continues {
-                    Capsule()
-                        .fill(.secondary.opacity(0.35))
-                        .frame(width: 2)
-                        .frame(maxHeight: .infinity)
-                }
-            }
-            .frame(width: 40)
+            Avatar(url: post.avatar, size: 40)
+                .frame(width: 40)
 
             VStack(alignment: .leading, spacing: 6) {
                 if let social = post.social {
@@ -72,6 +70,19 @@ struct FeedPostView: View {
                 ActionBar(post: post, model: model)
             }
             .padding(.bottom, continues ? 14 : 0)
+        }
+        // The line down to the next post of the thread. Drawn over the row, which has its size already, rather than
+        // as a flexible part of it: a line taking up "the rest of the height" inside a card sized by its content
+        // made the card's height go back and forth on every layout.
+        .overlay(alignment: .topLeading) {
+            if continues {
+                Capsule()
+                    .fill(.secondary.opacity(0.35))
+                    .frame(width: 2)
+                    .padding(.top, 44)
+                    .padding(.leading, 19)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
         }
         .contentShape(.rect)
         .onTapGesture { model.openPost(post.path) }
@@ -112,5 +123,22 @@ struct Avatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
+    }
+}
+
+/// The card's surface. It looks like the Liquid Glass of the buttons (a translucent fill over the window's tint,
+/// a bright rim catching the light from above, a soft shadow) but is drawn once, without the live blur that
+/// Liquid Glass renders for every card on every frame of scrolling.
+struct CardSurface: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        shape
+            .fill(dark ? Color(white: 0.16).opacity(0.62) : Color.white.opacity(0.66))
+            // The rim, in plain colours: a gradient here is drawn by the CPU for every card that scrolls in.
+            .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.12) : Color.white.opacity(0.85), lineWidth: 1) }
+            .shadow(color: .black.opacity(dark ? 0.35 : 0.07), radius: 10, y: 4)
     }
 }

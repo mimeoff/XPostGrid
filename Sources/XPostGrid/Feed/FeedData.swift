@@ -8,9 +8,11 @@ struct Feed: Decodable, Equatable {
     var timeline = ""
     /// Changes whenever the page's cards start over (another timeline, a reload).
     var session = ""
+    /// The page's number for the message this came in (0 once it has been taken in).
+    var seq = 0
     var posts: [FeedCard] = []
 
-    private enum CodingKeys: String, CodingKey { case visible, overlay, status, timeline, session, posts }
+    private enum CodingKeys: String, CodingKey { case visible, overlay, status, timeline, session, seq, posts }
 }
 
 extension Feed {
@@ -21,26 +23,36 @@ extension Feed {
         status = try container.decode(String.self, forKey: .status)
         timeline = try container.decode(String.self, forKey: .timeline)
         session = try container.decodeIfPresent(String.self, forKey: .session) ?? ""
+        seq = try container.decodeIfPresent(Int.self, forKey: .seq) ?? 0
         posts = try container.decode([FeedCard].self, forKey: .posts)
     }
 }
 
-/// Every card the page has sent on the current timeline, in the order they first arrived. The page keeps only its
-/// latest cards (older ones are evicted from it), so the cards it no longer sends are kept here; a card it sends
-/// again (copied anew when X shows the post again) replaces the one holding any of its posts, in place.
+/// Every card the page has sent on the current timeline, in the order they first arrived. The page sends only
+/// cards that are new or changed (and keeps only its latest ones), so all the others are kept here; a card it sends
+/// again replaces the one holding any of its posts, in place.
 struct FeedArchive {
     private(set) var session = ""
     private var cards: [FeedCard?] = []
+    /// The cards as last returned: returned again as long as nothing changes, so the feed compares equal at once.
+    private var snapshot: [FeedCard] = []
     private var positions: [String: Int] = [:] // post path -> index in cards
     /// More than a long reading session; past it the oldest cards are dropped.
     private let limit = 3000
+
+    /// Whether the card, or a card holding one of its posts, is already here.
+    func holds(_ card: FeedCard) -> Bool {
+        card.members.contains { positions[$0.path] != nil }
+    }
 
     mutating func merge(_ incoming: [FeedCard], session: String) -> [FeedCard] {
         if session != self.session {
             self.session = session
             cards = []
             positions = [:]
+            snapshot = []
         }
+        if incoming.isEmpty { return snapshot }
         var removed = false
         for card in incoming {
             let held = Set(card.members.compactMap { positions[$0.path] }).sorted()
@@ -71,7 +83,8 @@ struct FeedArchive {
                 for post in card?.members ?? [] { positions[post.path] = index }
             }
         }
-        return cards.compactMap { $0 }
+        snapshot = cards.compactMap { $0 }
+        return snapshot
     }
 }
 

@@ -38,7 +38,6 @@ struct ActionButton: View {
     let label: String
     var activeSymbol: String?
     var activeColor: Color = .accentColor
-    @State private var frame: CGRect?
     /// Like and bookmark switch as soon as they are clicked; X's own state replaces this once it comes back.
     @State private var pending: Bool?
 
@@ -56,22 +55,31 @@ struct ActionButton: View {
         .padding(.vertical, 3)
         .padding(.horizontal, 2)
         .animation(.snappy(duration: 0.2), value: active)
-        .cardControl {
-            if switches {
-                let target = !active
-                pending = target
-                // Back to X's state if it has not followed in a while (a post far up the timeline can take
-                // X several seconds to render again).
-                Task {
-                    try? await Task.sleep(for: .seconds(12))
-                    if pending == target { pending = nil }
-                }
-            }
-            model.cardAction(post.path, action, frame: frame)
-        }
+        // The point clicked (in the window's content) places X's menu next to the button. It is taken from the click
+        // rather than by following the button's frame, which changes on every frame of scrolling for every button.
+        .contentShape(.rect)
+        .highPriorityGesture(SpatialTapGesture(coordinateSpace: .named("detail")).onEnded { value in
+            run(at: value.location)
+        })
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { run(at: nil) }
         .onChange(of: state?.active) { pending = nil }
         .accessibilityLabel(label)
         .help(label)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("detail")) } action: { frame = $0 }
+    }
+
+    private func run(at point: CGPoint?) {
+        let active = pending ?? post.actions[action]?.active ?? false
+        if switches {
+            let target = !active
+            pending = target
+            // Back to X's state if it has not followed in a while (a post far up the timeline can take
+            // X several seconds to render again).
+            Task {
+                try? await Task.sleep(for: .seconds(12))
+                if pending == target { pending = nil }
+            }
+        }
+        model.cardAction(post.path, action, frame: point.map { CGRect(x: $0.x - 12, y: $0.y - 12, width: 24, height: 24) })
     }
 }
