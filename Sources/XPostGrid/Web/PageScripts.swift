@@ -62,11 +62,19 @@ let videoScript = #"""
     };
     const scan = data => {
         const found = {};
+        // Profile pictures by handle: X renders a post's picture a moment after the post, so a post copied at once
+        // (and gone from X's page before the picture came) would have none.
+        const avatars = {};
         const walk = (node, depth) => {
             if (!node || typeof node !== 'object' || depth > 80) return;
             if (Array.isArray(node)) {
                 for (const item of node) walk(item, depth + 1);
                 return;
+            }
+            const handle = node.core?.screen_name || node.legacy?.screen_name;
+            const avatar = node.avatar?.image_url || node.legacy?.profile_image_url_https;
+            if (typeof handle === 'string' && typeof avatar === 'string' && avatar.startsWith('https://')) {
+                avatars[handle.toLowerCase()] = avatar;
             }
             const media = node.extended_entities?.media;
             if (typeof node.id_str === 'string' && Array.isArray(media)) {
@@ -86,6 +94,9 @@ let videoScript = #"""
         walk(data, 0);
         if (Object.keys(found).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:videos', { detail: JSON.stringify(found) }));
+        }
+        if (Object.keys(avatars).length) {
+            document.dispatchEvent(new CustomEvent('xpostgrid:avatars', { detail: JSON.stringify(avatars) }));
         }
     };
     const relevant = url => typeof url === 'string' && /\/i\/api\/|\/graphql\//.test(url);

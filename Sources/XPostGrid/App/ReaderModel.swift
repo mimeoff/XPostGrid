@@ -175,6 +175,7 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     private var shownPosts = Set<String>()
+    private var archive = FeedArchive()
     private var shownReport: Task<Void, Never>?
 
     /// Notes the posts of a card that came into view or left it. Once scrolling settles, the page moves X's
@@ -311,7 +312,9 @@ final class ReaderModel: NSObject, ObservableObject {
             post = PostRequest(id: path, url: url)
         case "reader:posts":
             guard let json = args.first as? String, json.utf8.count <= 20_000_000,
-                  let feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
+                  var feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }
+            // Not visible (e.g. notifications): nothing is shown, but the kept posts stay for coming back.
+            if feed.visible { feed.posts = archive.merge(feed.posts, session: feed.session) }
             let loadEnded = !self.feed.status.isEmpty && feed.status.isEmpty
             self.feed = feed
             if loadEnded, nearBottom == true {
@@ -443,6 +446,7 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
         // The page (e.g. closed by the system for its memory) starts over: its cards and their buttons are gone,
         // so the native cards wait for the new ones instead of offering posts that can no longer be acted on.
         feed = Feed(status: L("X 网页已重新启动，正在重新加载…", "X's page restarted; reloading…"))
+        archive = FeedArchive()
         shownPosts.removeAll()
         webView.reload()
     }

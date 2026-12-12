@@ -39,6 +39,18 @@ function startReader() {
     let waitingShown = false;
     let waitingTimer;
     const cards = new Map();
+    // Cards copied on this timeline so far, including evicted ones (cards.size stops growing once cards are evicted).
+    let cardsAdded = 0;
+    // With native cards the app keeps every post it was sent, so the hidden web cards are capped: the oldest ones
+    // that X no longer shows and the app is not showing are removed. Their positions on X's page are kept, to bring
+    // them back when they are scrolled to again or one of their buttons is used.
+    const maxNativeCards = 100;
+    const evicted = new Map(); // post path -> its position on X's page
+    let nativeShown = new Set(); // post paths on screen in the app
+    // Changes whenever the cards start over, so the app drops the posts it kept from before.
+    let feedSession = '';
+    const newFeedSession = () => { feedSession = Math.random().toString(36).slice(2); };
+    newFeedSession();
     // Every post path in a card, mapped to its card's entry; a conversation thread shares one entry.
     const postGroups = new Map();
     const toolbarControls = new Map();
@@ -234,6 +246,9 @@ function startReader() {
             cardSizes.disconnect();
             cards.clear();
             postGroups.clear();
+            evicted.clear();
+            cardsAdded = 0;
+            newFeedSession();
             autoFillCount = -1;
             grid.replaceChildren();
             panel.scrollTop = 0;
@@ -294,6 +309,7 @@ function startReader() {
                             scheduleSync();
                         }, read);
                         cards.set(key, entry);
+                        cardsAdded++;
                         grid.append(entry.card);
                         cardSizes.observe(entry.card, { box: 'border-box' });
                     }
@@ -304,9 +320,10 @@ function startReader() {
                 let entry = postGroups.get(key);
                 if (!entry && links.up && previous?.down) entry = previous.entry;
                 if (!entry) {
-                    entry = { members: [] };
+                    entry = { key, members: [] };
                     entry.card = makeCard(entry);
                     cards.set(key, entry);
+                    cardsAdded++;
                     grid.append(entry.card);
                     cardSizes.observe(entry.card, { box: 'border-box' });
                 }
@@ -316,6 +333,7 @@ function startReader() {
                     member = { path: key, source: new WeakRef(node), pageY, signature: read.signature };
                     entry.members.push(member);
                     postGroups.set(key, entry);
+                    evicted.delete(key);
                     displayMember(entry, member, node, read);
                 } else if (read) {
                     member.source = new WeakRef(node);
@@ -350,12 +368,53 @@ function startReader() {
             waitingShown = false;
             if (!loading) loadStatus.textContent = '';
         }
+        if (nativeMode && !notifications) evictCards();
         panel.hidden = !enabled || nativeSurface || (cards.size === 0 && !waitingForPosts);
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
-        if (!loading && autoFillCount !== cards.size && nearBottom()) {
-            autoFillCount = cards.size;
+        if (!loading && autoFillCount !== cardsAdded && nearBottom()) {
+            autoFillCount = cardsAdded;
             loadWhenNearBottom();
         }
+    }
+
+    // Removes the oldest cards beyond maxNativeCards, skipping any whose post X still shows (it would be copied again
+    // right away) or that is on screen in the app.
+    function evictCards() {
+        let over = cards.size - maxNativeCards;
+        if (over <= 0) return;
+        for (const card of Array.from(grid.children)) {
+            if (over <= 0) break;
+            const entry = cards.get(card.dataset.xReaderKey);
+            if (!entry?.members?.length || entry.card !== card) continue;
+            if (entry.members.some(member => nativeShown.has(member.path) || member.source.deref()?.isConnected)) continue;
+            for (const member of entry.members) {
+                postGroups.delete(member.path);
+                if (member.pageY != null) evicted.set(member.path, member.pageY);
+            }
+            cards.delete(entry.key);
+            cardSizes.unobserve(card);
+            card.remove();
+            over--;
+        }
+    }
+
+    // Brings an evicted post back by moving X's page to where it was, then calls done with its new copy (or none
+    // if X did not show it again in time).
+    function restoreEvicted(path, done) {
+        const started = Date.now();
+        let jumped = 0;
+        const look = () => {
+            const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
+                .find(element => element.dataset.xReaderPath === path);
+            if (copy || !evicted.has(path) || Date.now() - started > 6000) return done(copy);
+            if (Date.now() - jumped > 1500) {
+                jumped = Date.now();
+                window.scrollTo({ top: Math.max(0, evicted.get(path) - window.innerHeight / 2), behavior: 'instant' });
+            }
+            scheduleSync();
+            setTimeout(look, 100);
+        };
+        look();
     }
 
     function scheduleSync() {
@@ -400,7 +459,8 @@ function startReader() {
                 return { id: members[0]?.path || '', members };
             })
             .filter(card => card.id) : [];
-        const payload = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '', posts });
+        const payload = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '',
+            session: feedSession, posts });
         if (payload === lastPayload) return;
         lastPayload = payload;
         bridge.send('reader:posts', payload);
@@ -424,6 +484,22 @@ function startReader() {
         nativePosts = new WeakMap();
         publishNativeSoon();
     });
+    document.addEventListener('xpostgrid:avatars', event => {
+        let added = false;
+        try {
+            for (const [handle, url] of Object.entries(JSON.parse(event.detail))) {
+                if (typeof url !== 'string' || postAvatars.get(handle) === url) continue;
+                postAvatars.set(handle, url);
+                added = true;
+            }
+        } catch {
+            return;
+        }
+        if (postAvatars.size > 5000) postAvatars.delete(postAvatars.keys().next().value);
+        if (!added) return;
+        nativePosts = new WeakMap();
+        publishNativeSoon();
+    });
     bridge.invoke('reader:native-mode').then(setNativeMode, () => {});
     bridge.on('reader:native-mode', (_event, on) => setNativeMode(on));
     bridge.on('reader:native-scroll', (_event, near) => {
@@ -434,7 +510,9 @@ function startReader() {
     // The app reports the cards on screen once scrolling settles. X's (hidden) page is moved to those posts, so X
     // has rendered them again by the time one of their buttons is used. Not near the end, where more posts load.
     bridge.on('reader:native-visible', (_event, paths) => {
-        if (!nativeMode || loading || nativeBottom || !Array.isArray(paths)) return;
+        if (!Array.isArray(paths)) return;
+        nativeShown = new Set(paths.filter(path => typeof path === 'string'));
+        if (!nativeMode || loading || nativeBottom) return;
         const shown = new Set(Array.from(
             document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]'), postPath));
         const places = [];
@@ -443,7 +521,8 @@ function startReader() {
             if (typeof path !== 'string') continue;
             if (shown.has(path)) present++;
             const member = postGroups.get(path)?.members.find(item => item.path === path);
-            if (member?.pageY != null) places.push(member.pageY);
+            const pageY = member ? member.pageY : evicted.get(path);
+            if (pageY != null) places.push(pageY);
         }
         if (!places.length || present * 2 >= places.length) return;
         places.sort((a, b) => a - b);
@@ -451,10 +530,19 @@ function startReader() {
         window.scrollTo({ top: Math.max(0, middle - window.innerHeight / 2), behavior: 'instant' });
         scheduleSync();
     });
-    bridge.on('reader:native-action', (_event, path, action, x, y, width, height) => {
+    bridge.on('reader:native-action', (_event, ...args) => nativeAction(...args));
+    function nativeAction(path, action, x, y, width, height, restored) {
         const copy = Array.from(grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]'))
             .find(element => element.dataset.xReaderPath === path);
-        if (!copy) return;
+        if (!copy) {
+            // A post whose web card was evicted: copied again once X shows it, then the button is used.
+            if (!restored && evicted.has(path)) {
+                // If X no longer shows it where it was, the post is opened instead, as a card does.
+                restoreEvicted(path, found => found ? nativeAction(path, action, x, y, width, height, true)
+                    : bridge.send('reader:open-post', path));
+            }
+            return;
+        }
         if (action === 'translation') {
             const note = copy.querySelector('.x-reader-translated');
             if (note) toggleTranslation(note);
@@ -473,7 +561,7 @@ function startReader() {
             clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2
         }));
         nativeAnchor = null;
-    });
+    }
 
     // Keep one screen of cards ready below the viewport; this also fills a screen that is not yet full.
     function nearBottom() {
@@ -792,6 +880,8 @@ function textRuns(element) {
 
 // Video files of posts by post id, collected from X's API responses by a script in X's page (native app only).
 const postVideos = new Map();
+// Profile pictures by lowercased handle, from the same responses.
+const postAvatars = new Map();
 
 // A card's copy only changes when it is replaced (on a change of the post) or when a translation is shown or
 // switched, so its data is kept until then instead of being read from the page for every card on each publish.
@@ -821,8 +911,11 @@ function nativePost(copy) {
             verified: Boolean(name.querySelector('[data-testid="icon-verified"]'))
         };
     };
-    const avatar = root => {
-        const src = root?.querySelector('[data-testid="Tweet-User-Avatar"] img, [data-testid^="UserAvatar-Container"] img')?.src;
+    // The picture in the copy, or else the one X's API gave for the author (see postAvatars).
+    // For the post itself only its own picture counts, not the quoted post's (which X may render first).
+    const avatarSelector = '[data-testid="Tweet-User-Avatar"] img, [data-testid^="UserAvatar-Container"] img';
+    const avatar = (image, person) => {
+        const src = image?.src || postAvatars.get(person?.handle?.replace(/^@/, '').toLowerCase());
         return src ? src.replace('_normal.', '_bigger.') : null;
     };
     const photo = element => {
@@ -856,7 +949,7 @@ function nativePost(copy) {
         const quotePhoto = quoteRoot.querySelector('[data-testid="tweetPhoto"]');
         quote = {
             author: author(names[1]),
-            avatar: avatar(quoteRoot),
+            avatar: avatar(quoteRoot.querySelector(avatarSelector), author(names[1])),
             text: plainText(quoteRoot.querySelector('[data-testid="tweetText"]')),
             photo: quotePhoto ? photo(quotePhoto) : null
         };
@@ -865,7 +958,7 @@ function nativePost(copy) {
         path: copy.dataset.xReaderPath,
         social: own('[data-testid="socialContext"]')[0]?.innerText.trim() || null,
         author: author(names[0]),
-        avatar: avatar(copy),
+        avatar: avatar(own(avatarSelector)[0], author(names[0])),
         text: plainText(main),
         runs: textRuns(main),
         note,
@@ -992,6 +1085,7 @@ function threadLinks(article) {
 function makeCard(entry) {
     const card = document.createElement('div');
     card.className = 'x-reader-card';
+    card.dataset.xReaderKey = entry.key;
     card.tabIndex = 0;
     card.setAttribute('role', 'group');
 

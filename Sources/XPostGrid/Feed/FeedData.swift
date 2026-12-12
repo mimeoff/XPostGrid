@@ -6,7 +6,73 @@ struct Feed: Decodable, Equatable {
     var overlay = false
     var status = ""
     var timeline = ""
+    /// Changes whenever the page's cards start over (another timeline, a reload).
+    var session = ""
     var posts: [FeedCard] = []
+
+    private enum CodingKeys: String, CodingKey { case visible, overlay, status, timeline, session, posts }
+}
+
+extension Feed {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        visible = try container.decode(Bool.self, forKey: .visible)
+        overlay = try container.decode(Bool.self, forKey: .overlay)
+        status = try container.decode(String.self, forKey: .status)
+        timeline = try container.decode(String.self, forKey: .timeline)
+        session = try container.decodeIfPresent(String.self, forKey: .session) ?? ""
+        posts = try container.decode([FeedCard].self, forKey: .posts)
+    }
+}
+
+/// Every card the page has sent on the current timeline, in the order they first arrived. The page keeps only its
+/// latest cards (older ones are evicted from it), so the cards it no longer sends are kept here; a card it sends
+/// again (copied anew when X shows the post again) replaces the one holding any of its posts, in place.
+struct FeedArchive {
+    private(set) var session = ""
+    private var cards: [FeedCard?] = []
+    private var positions: [String: Int] = [:] // post path -> index in cards
+    /// More than a long reading session; past it the oldest cards are dropped.
+    private let limit = 3000
+
+    mutating func merge(_ incoming: [FeedCard], session: String) -> [FeedCard] {
+        if session != self.session {
+            self.session = session
+            cards = []
+            positions = [:]
+        }
+        var removed = false
+        for card in incoming {
+            let held = Set(card.members.compactMap { positions[$0.path] }).sorted()
+            if let first = held.first {
+                // A thread may now join cards that were apart: it takes the place of the first one.
+                for index in held.dropFirst() {
+                    cards[index] = nil
+                    removed = true
+                }
+                if let old = cards[first] {
+                    for post in old.members where positions[post.path] == first { positions[post.path] = nil }
+                }
+                cards[first] = card
+                for post in card.members { positions[post.path] = first }
+            } else {
+                cards.append(card)
+                for post in card.members { positions[post.path] = cards.count - 1 }
+            }
+        }
+        if cards.count > limit {
+            cards.removeFirst(cards.count - limit)
+            removed = true
+        }
+        if removed {
+            cards = cards.filter { $0 != nil }
+            positions = [:]
+            for (index, card) in cards.enumerated() {
+                for post in card?.members ?? [] { positions[post.path] = index }
+            }
+        }
+        return cards.compactMap { $0 }
+    }
 }
 
 /// One card: a post, or several connected posts of a thread.
