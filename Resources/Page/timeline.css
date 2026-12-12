@@ -232,6 +232,134 @@ html:is(.x-reader-people-page, .x-reader-notifications-page) #x-reader-panel .x-
 }
 
 html.x-reader-people-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 420px; }
+html.x-reader-articles-page #x-reader-panel .x-reader-grid { --x-reader-card-min: 300px; --x-reader-card-max: 460px; }
+
+html.x-reader-articles-page #x-reader-panel .x-reader-grid > .x-reader-card {
+    justify-self: center;
+    width: 100%;
+    max-width: var(--x-reader-card-max);
+}
+
+/* One's own articles: status and time with X's "more" button, the title and the opening lines. Every card is 162px
+   high (162px with the 14px gap is a whole number of the grid's 4px rows), so they line up in rows. */
+#x-reader-panel .x-reader-article {
+    box-sizing: border-box;
+    height: 162px;
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#x-reader-panel .x-reader-article-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 26px;
+    font-size: 12px;
+}
+
+#x-reader-panel .x-reader-article-status {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-weight: 600;
+    color: var(--reader-accent);
+    background: color-mix(in srgb, var(--reader-accent) 14%, transparent);
+}
+
+#x-reader-panel .x-reader-article-status[data-published="true"] {
+    color: #00ba7c;
+    background: color-mix(in srgb, #00ba7c 15%, transparent);
+}
+
+#x-reader-panel .x-reader-article-time {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    opacity: .6;
+}
+
+#x-reader-panel .x-reader-article-more {
+    all: unset;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    margin-left: auto;
+    border-radius: 50%;
+    color: inherit;
+    opacity: .55;
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-article-more svg { width: 18px; height: 18px; }
+
+#x-reader-panel .x-reader-article-more:hover {
+    opacity: 1;
+    color: var(--reader-accent);
+    background: color-mix(in srgb, var(--reader-accent) 12%, transparent);
+}
+
+#x-reader-panel .x-reader-article-more:focus-visible {
+    outline: 2px solid var(--reader-accent);
+    outline-offset: 1px;
+}
+
+#x-reader-panel .x-reader-article-title {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
+#x-reader-panel .x-reader-article-excerpt {
+    font-size: 13px;
+    line-height: 1.45;
+    opacity: .65;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
+
+/* The new-article card: an outline rather than a surface, with a plus and its label in the middle. */
+#x-reader-panel .x-reader-article-new {
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: none;
+    outline: 1.5px dashed color-mix(in srgb, var(--reader-text) 28%, transparent);
+    outline-offset: -1.5px;
+}
+
+#x-reader-panel .x-reader-article-new::before { opacity: 0; }
+
+#x-reader-panel .x-reader-article-new:hover { outline-color: var(--reader-accent); color: var(--reader-accent); }
+
+#x-reader-panel .x-reader-article-plus {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    font-size: 24px;
+    font-weight: 300;
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+#x-reader-panel .x-reader-article-new-label {
+    font-size: 14px;
+    font-weight: 600;
+}
 html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 520px; }
 
 #x-reader-panel .x-reader-person {
@@ -433,11 +561,12 @@ html.x-reader-native:not(.x-reader-web-cards-page) #x-reader-panel .x-reader-gri
     opacity: 0;
 }
 
-/* While X's composer or a menu is open over the native cards, the page is transparent except for X's layers. */
-html.x-reader-native.x-reader-composer-open,
-html.x-reader-native.x-reader-composer-open body,
-html.x-reader-native.x-reader-composer-open #react-root,
-html.x-reader-native.x-reader-composer-open #react-root > div {
+/* While X's composer or a menu is open over the native cards, the page is transparent except for X's layers. Pages
+   whose cards are web cards (notifications, people, articles) keep them, under X's layers. */
+html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page),
+html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) body,
+html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #react-root,
+html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #react-root > div {
     background: transparent !important;
 }
 
@@ -456,7 +585,7 @@ html.x-reader-native.x-reader-composer-pending body::after {
     background: rgba(91, 112, 131, .4);
 }
 
-html.x-reader-native.x-reader-composer-open #x-reader-panel {
+html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #x-reader-panel {
     /* Not visibility: hidden, which would empty the text the native cards are refreshed from. */
     opacity: 0;
     pointer-events: none;

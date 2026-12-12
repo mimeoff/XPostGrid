@@ -105,15 +105,17 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     private var onFailure: () -> Void = {}
     private var observations: [NSKeyValueObservation] = []
 
-    /// X's own top bar ("← 帖子") is hidden because the sheet header replaces it.
+    /// X's own top bar ("← 帖子", over an article "← 预览") is hidden because the sheet header replaces it.
     private static let css = resourceText("embedded-content", "css") + """
 
-    [data-testid="primaryColumn"] div[aria-label] > div:first-child:has([data-testid="app-bar-back"]):not(:has(article)) {
+    [data-testid="primaryColumn"] div[aria-label] > div:first-child:has([data-testid="app-bar-back"]):not(:has(article)),
+    :has([data-testid="twitterArticleReadView"])
+        > div:has([data-testid="app-bar-back"]):not(:has([data-testid="twitterArticleReadView"])) {
         display: none !important;
     }
     """
 
-    /// Says when the page is worth showing: the post (or, on the reply page, X's composer) is there and the page has
+    /// Says when the page is worth showing: the post (on the reply page X's composer, for an article its text) is there and the page has
     /// stopped changing for a moment, as X first renders an empty composer and fills in the post replied to after.
     /// It gives up waiting after eight seconds and lets the page show as it is.
     private static let readyScript = """
@@ -122,8 +124,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         const started = Date.now();
         let last = '', since = 0;
         const check = () => {
-            const reply = location.pathname.startsWith('/intent/') || location.pathname.startsWith('/compose/');
-            const key = document.querySelector(reply ? '[data-testid="tweetTextarea_0"]' : 'article[data-testid="tweet"]');
+            const article = location.pathname.startsWith('/compose/articles/');
+            const reply = !article && (location.pathname.startsWith('/intent/') || location.pathname.startsWith('/compose/'));
+            const key = document.querySelector(article ? '[data-testid="twitterArticleReadView"]'
+                : reply ? '[data-testid="tweetTextarea_0"]' : 'article[data-testid="tweet"]');
             const shape = key ? [document.documentElement.scrollHeight, Math.round(key.getBoundingClientRect().top),
                 document.querySelectorAll('img').length].join() : '';
             if (shape !== last) { last = shape; since = Date.now(); }
@@ -178,6 +182,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
             return "@" + parts[0]
         }
         if parts.first == "search" { return L("搜索", "Search") }
+        if parts.count >= 2, parts[0] == "compose", parts[1] == "articles" { return L("文章", "Article") }
         if parts.first == "intent" || parts.first == "compose" { return L("回复", "Reply") }
         return "X"
     }

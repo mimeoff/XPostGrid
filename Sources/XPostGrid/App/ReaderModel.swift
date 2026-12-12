@@ -402,6 +402,12 @@ final class ReaderModel: NSObject, ObservableObject {
                   path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
                   post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
             post = PostRequest(id: path, url: url)
+        case "reader:open-article":
+            // One's own article, in X's read-only preview.
+            guard let path = args.first as? String,
+                  path.range(of: #"^/compose/articles/edit/\d+/preview$"#, options: .regularExpression) != nil,
+                  post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
+            post = PostRequest(id: path, url: url)
         case "reader:posts":
             guard let json = args.first as? String, json.utf8.count <= 20_000_000,
                   var feed = try? JSONDecoder().decode(Feed.self, from: Data(json.utf8)) else { return }

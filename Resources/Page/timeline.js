@@ -11,8 +11,10 @@ const xOrigins = ['https://x.com', 'https://www.x.com'];
 // Lists of people: who to follow, and an account's followers and following.
 const peoplePage = path => /^\/i\/connect_people(?:\/|$)/.test(path) ||
     /^\/[A-Za-z0-9_]{1,15}\/(?:followers|following|verified_followers|followers_you_follow)\/?$/.test(path);
+// The list of one's own articles, drafts and published (X's editor, at /compose/articles/edit/…, is left as it is).
+const articlesPage = path => /^\/compose\/articles\/?$/.test(path);
 // Pages whose cards are web cards even while native cards are on: the app draws posts only.
-const webCardsPage = path => /^\/notifications(?:\/|$)/.test(path) || peoplePage(path);
+const webCardsPage = path => /^\/notifications(?:\/|$)/.test(path) || peoplePage(path) || articlesPage(path);
 if (xOrigins.includes(location.origin) && window === window.top) {
     window.addEventListener('DOMContentLoaded', startReader, { once: true });
 }
@@ -247,19 +249,22 @@ function startReader() {
         const primary = document.querySelector('[data-testid="primaryColumn"]');
         const notifications = /^\/notifications(?:\/|$)/.test(location.pathname);
         const people = peoplePage(location.pathname);
+        const articles = articlesPage(location.pathname);
         // These are shown as web cards even with native cards on (see timeline.css).
         document.documentElement.classList.toggle('x-reader-web-cards-page', webCardsPage(location.pathname));
         // The notifications' and the people cards have sizes of their own (see timeline.css).
         document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
         document.documentElement.classList.toggle('x-reader-people-page', people);
-        const timeline = notifications || people || /^\/home\/?$/.test(location.pathname);
+        document.documentElement.classList.toggle('x-reader-articles-page', articles);
+        const timeline = notifications || people || articles || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
         // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
         // which stay in place so the reader returns to the same spot after it closes. X changes the URL
         // before its dialog renders and keeps the dialog briefly after leaving /compose/, so the cards stay
         // visible across both gaps instead of flashing the native page.
-        if (/^\/compose\//.test(location.pathname)) {
+        // X's article editor (/compose/articles) is a page of its own, not a dialog over the timeline.
+        if (/^\/compose\/(?!articles(?:\/|$))/.test(location.pathname)) {
             composerOverlay = enabled && Boolean(timelineKey) && cards.size > 0;
         } else if (!dialogs.length) {
             composerOverlay = false;
@@ -332,21 +337,28 @@ function startReader() {
             autoFillCount = -1;
             clearRevealQueue();
             grid.replaceChildren();
+            if (articles) {
+                const card = makeNewArticleCard();
+                grid.append(card);
+                cardSizes.observe(card, { box: 'border-box' });
+            }
             panel.scrollTop = 0;
         }
 
-        if (enabled && primary) {
+        // The articles page has no primaryColumn: its list is in main.
+        const column = primary || (articles ? document.querySelector('main') : null);
+        if (enabled && column) {
             const panelId = activeTab?.getAttribute('aria-controls');
-            const activePanel = (panelId && document.getElementById(panelId)) || primary;
-            const selector = people ? '[data-testid="UserCell"]'
+            const activePanel = (panelId && document.getElementById(panelId)) || column;
+            const selector = articles ? '[data-testid="cellInnerDiv"]' : people ? '[data-testid="UserCell"]'
                 : notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
             // First every post on X's page is measured, then the cards are written. Measuring a post right after
             // writing the previous one's card made the browser lay out the whole page again for each post, which
             // took most of a second per pass on a long timeline; this way there is one layout per pass.
             const found = [];
             for (const node of activePanel.querySelectorAll(selector)) {
-                if (people) {
-                    const person = readPerson(node);
+                if (people || articles) {
+                    const person = people ? readPerson(node) : readArticle(node);
                     if (person) found.push({ node, key: person.path, person });
                     continue;
                 }
@@ -386,12 +398,17 @@ function startReader() {
                         existing.source = new WeakRef(node);
                         if (existing.signature !== person.signature) {
                             existing.signature = person.signature;
-                            displayPerson(existing.card, person);
+                            (articles ? displayArticle : displayPerson)(existing.card, person);
                         }
                     } else {
                         const entry = { source: new WeakRef(node), signature: person.signature };
-                        entry.card = makePersonCard(key, () => entry.source.deref());
-                        displayPerson(entry.card, person);
+                        if (articles) {
+                            entry.card = makeArticleCard(key, () => entry.source.deref());
+                            displayArticle(entry.card, person);
+                        } else {
+                            entry.card = makePersonCard(key, () => entry.source.deref());
+                            displayPerson(entry.card, person);
+                        }
                         cards.set(key, entry);
                         cardsAdded++;
                         queueCard(entry.card);
@@ -465,7 +482,8 @@ function startReader() {
         const waitingForPosts = enabled && cards.size === 0 && waitLeft > 0;
         if (waitingForPosts && !waitingShown) {
             waitingShown = true;
-            loadStatus.textContent = people ? L('正在加载用户…', 'Loading people…')
+            loadStatus.textContent = articles ? L('正在加载文章…', 'Loading articles…')
+                : people ? L('正在加载用户…', 'Loading people…')
                 : notifications ? L('正在加载通知…', 'Loading notifications…') : L('正在加载帖子…', 'Loading posts…');
             clearTimeout(waitingTimer);
             waitingTimer = setTimeout(scheduleSync, waitLeft + 50);
@@ -775,7 +793,8 @@ function startReader() {
         loading = true;
         // X's page may have been following cards further up; X fetches more only at the end of its timeline.
         if (nativeMode) window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
-        loadStatus.textContent = peoplePage(location.pathname) ? L('正在加载更多用户…', 'Loading more people…')
+        loadStatus.textContent = articlesPage(location.pathname) ? L('正在加载更多文章…', 'Loading more articles…')
+            : peoplePage(location.pathname) ? L('正在加载更多用户…', 'Loading more people…')
             : location.pathname.startsWith('/notifications')
             ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
         advanceTimeline(5);
@@ -1518,6 +1537,116 @@ function displayPerson(card, person) {
     if (person.bio) parts.push(element('div', 'x-reader-person-bio', person.bio));
     card.setAttribute('aria-label', L(`打开 ${person.name} 的主页`, `Open ${person.name}'s profile`));
     card.replaceChildren(...parts);
+}
+
+// One of one's own articles in X's list (a draft or a published one): its status and time, title and opening lines.
+function readArticle(cell) {
+    const link = cell.querySelector('a[href*="/compose/articles/edit/"]');
+    const path = link && URL.parse(link.href)?.pathname;
+    const title = cell.querySelector('[data-testid="twitter-article-title"]');
+    if (!path || !title) return null;
+    const titleText = personText(title);
+    const lines = link.innerText.split('\n').map(line => line.trim()).filter(Boolean);
+    const at = lines.indexOf(titleText.split('\n')[0]);
+    const head = (at > 0 ? lines.slice(0, at) : lines.slice(0, 1)).filter(line => line !== '·');
+    const article = {
+        path,
+        status: head[0] || '',
+        published: /已发布|published/i.test(head[0] || ''),
+        time: head.slice(1).join(' '),
+        title: titleText || L('无标题', 'Untitled'),
+        excerpt: (at >= 0 ? lines.slice(at + 1) : []).join(' ').slice(0, 400)
+    };
+    article.signature = JSON.stringify(article);
+    return article;
+}
+
+// The live cell of an article in X's list.
+function articleCell(path, source) {
+    if (source?.isConnected && readArticle(source)?.path === path) return source;
+    return Array.from(document.querySelectorAll('main [data-testid="cellInnerDiv"]')).find(cell => readArticle(cell)?.path === path);
+}
+
+function makeArticleCard(path, sourceCell) {
+    const card = document.createElement('div');
+    card.className = 'x-reader-card x-reader-article';
+    card.dataset.xReaderKey = path;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'link');
+    // The article opens in the app's detail window, as X's read-only preview (drafts and published ones alike); X's
+    // editor is in the card's menu.
+    const open = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        bridge.send('reader:open-article', path.replace(/\/$/, '') + '/preview');
+    };
+    card.addEventListener('click', event => {
+        const more = event.target.closest('.x-reader-article-more');
+        if (!more) return open(event);
+        event.preventDefault();
+        event.stopPropagation();
+        // X's menu for the article (delete and so on), placed by the card's button.
+        const button = articleCell(path, sourceCell())?.querySelector('button[aria-label]');
+        if (!button) return;
+        button.click();
+        menuOpenedAt = Date.now();
+        document.documentElement.classList.add('x-reader-composer-open');
+        placeMenu(more);
+    });
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target === card) open(event);
+    });
+    return card;
+}
+
+function displayArticle(card, article) {
+    const element = (tag, className, text) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        return node;
+    };
+    const meta = element('div', 'x-reader-article-meta');
+    const status = element('span', 'x-reader-article-status', article.status);
+    status.dataset.published = String(article.published);
+    meta.append(status);
+    if (article.time) meta.append(element('span', 'x-reader-article-time', article.time));
+    const more = element('button', 'x-reader-article-more');
+    more.type = 'button';
+    more.setAttribute('aria-label', L('更多', 'More'));
+    more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 12c0-1.1.9-2 2-2s2 .9 2 2-.9 2-2 2-2-.9-2-2zm9 2c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm7 0c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z"/></svg>';
+    meta.append(more);
+    const parts = [meta, element('div', 'x-reader-article-title', article.title)];
+    if (article.excerpt) parts.push(element('div', 'x-reader-article-excerpt', article.excerpt));
+    card.setAttribute('aria-label', L(`打开文章：${article.title}`, `Open article: ${article.title}`));
+    card.replaceChildren(...parts);
+}
+
+// The first card of the articles: a new article, with X's own button (X's editor then opens within the page).
+function makeNewArticleCard() {
+    const card = document.createElement('div');
+    card.className = 'x-reader-card x-reader-article x-reader-article-new';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', L('撰写新文章', 'Write a new article'));
+    const plus = document.createElement('div');
+    plus.className = 'x-reader-article-plus';
+    plus.textContent = '+';
+    const label = document.createElement('div');
+    label.className = 'x-reader-article-new-label';
+    label.textContent = L('撰写新文章', 'Write a new article');
+    card.append(plus, label);
+    const write = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const button = document.querySelector('main [aria-label="create"], main [data-testid="empty_state_button_text"]');
+        (button?.closest('button, [role="button"], a') || button)?.click();
+    };
+    card.addEventListener('click', write);
+    card.addEventListener('keydown', event => {
+        if (event.key === 'Enter') write(event);
+    });
+    return card;
 }
 
 function notificationLink(node) {
