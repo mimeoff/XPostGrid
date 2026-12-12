@@ -128,6 +128,13 @@
     pointer-events: none;
 }
 
+/* A copy is a still picture of the post: X's spinners copied with it (e.g. of a video still loading) would spin for
+   good, and keep the page repainting, with all its cards, every frame. */
+#x-reader-panel .x-reader-card-content,
+#x-reader-panel .x-reader-card-content * {
+    animation: none !important;
+}
+
 #x-reader-panel .x-reader-notification {
     min-height: 72px;
 }

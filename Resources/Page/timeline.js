@@ -243,13 +243,37 @@ function startReader() {
             const panelId = activeTab?.getAttribute('aria-controls');
             const activePanel = (panelId && document.getElementById(panelId)) || primary;
             const selector = notifications ? 'article[data-testid="tweet"], [data-testid="notification"]' : 'article[data-testid="tweet"]';
-            // The previous post in X's order, so a reply drawn as connected to it joins the same card.
-            let previous;
+            // First every post on X's page is measured, then the cards are written. Measuring a post right after
+            // writing the previous one's card made the browser lay out the whole page again for each post, which
+            // took most of a second per pass on a long timeline; this way there is one layout per pass.
+            const found = [];
             for (const node of activePanel.querySelectorAll(selector)) {
                 if (themeChanged) dirtyCards.add(node);
                 const notification = node.matches('[data-testid="notification"]');
                 if (!notification && notifications && node.closest('[data-testid="notification"]')) continue;
                 const key = notification ? notificationKey(node) : postPath(node);
+                const item = { node, key, notification };
+                found.push(item);
+                if (!key) continue;
+                if (notification) {
+                    const existing = cards.get(key);
+                    if (!existing || existing.source.deref() !== node || dirtyCards.has(node)) {
+                        item.read = readSource(node, sourceTheme, true);
+                    }
+                    continue;
+                }
+                item.links = threadLinks(node);
+                // Where the post sits on X's page, to bring it back after X unloads it.
+                item.pageY = node.getBoundingClientRect().top + window.scrollY;
+                const member = postGroups.get(key)?.members.find(candidate => candidate.path === key);
+                if (!member || member.source.deref() !== node || dirtyCards.has(node)) {
+                    item.read = readSource(node, sourceTheme, false);
+                }
+            }
+
+            // The previous post in X's order, so a reply drawn as connected to it joins the same card.
+            let previous;
+            for (const { node, key, notification, links, pageY, read } of found) {
                 if (!key) {
                     previous = undefined;
                     continue;
@@ -258,16 +282,17 @@ function startReader() {
                     previous = undefined;
                     const existing = cards.get(key);
                     if (existing) {
-                        if (existing.source.deref() !== node || dirtyCards.has(node)) {
-                            displayNotification(existing.card, node);
-                            existing.source = new WeakRef(node);
+                        if (read && read.signature !== existing.signature) {
+                            displayNotification(existing.card, node, read);
+                            existing.signature = read.signature;
                         }
+                        existing.source = new WeakRef(node);
                     } else {
-                        const entry = { source: new WeakRef(node) };
+                        const entry = { source: new WeakRef(node), signature: read.signature };
                         entry.card = makeNotificationCard(node, key, () => entry.source.deref(), () => {
                             enabled = false;
                             scheduleSync();
-                        });
+                        }, read);
                         cards.set(key, entry);
                         grid.append(entry.card);
                         cardSizes.observe(entry.card, { box: 'border-box' });
@@ -276,7 +301,6 @@ function startReader() {
                     continue;
                 }
 
-                const links = threadLinks(node);
                 let entry = postGroups.get(key);
                 if (!entry && links.up && previous?.down) entry = previous.entry;
                 if (!entry) {
@@ -287,17 +311,20 @@ function startReader() {
                     cardSizes.observe(entry.card, { box: 'border-box' });
                 }
                 let member = entry.members.find(item => item.path === key);
-                // Where the post sits on X's page, to bring it back after X unloads it.
-                const pageY = node.getBoundingClientRect().top + window.scrollY;
                 if (member) member.pageY = pageY;
                 if (!member) {
-                    member = { path: key, source: new WeakRef(node), pageY };
+                    member = { path: key, source: new WeakRef(node), pageY, signature: read.signature };
                     entry.members.push(member);
                     postGroups.set(key, entry);
-                    displayMember(entry, member, node);
-                } else if (member.source.deref() !== node || dirtyCards.has(node)) {
+                    displayMember(entry, member, node, read);
+                } else if (read) {
                     member.source = new WeakRef(node);
-                    displayMember(entry, member, node);
+                    // X renders a post again (new elements) whenever it scrolls back into its page; the card is
+                    // only copied again when what it shows changed.
+                    if (read.signature !== member.signature) {
+                        member.signature = read.signature;
+                        displayMember(entry, member, node, read);
+                    }
                 }
                 previous = { entry, down: links.down };
                 dirtyCards.delete(node);
@@ -369,7 +396,7 @@ function startReader() {
             .filter(card => card.classList.contains('x-reader-card') && !card.classList.contains('x-reader-notification'))
             .map(card => {
                 const members = Array.from(card.querySelectorAll(':scope > .x-reader-card-content[data-x-reader-path]'))
-                    .map(nativePost);
+                    .map(cachedNativePost);
                 return { id: members[0]?.path || '', members };
             })
             .filter(card => card.id) : [];
@@ -394,6 +421,7 @@ function startReader() {
         } catch {
             return;
         }
+        nativePosts = new WeakMap();
         publishNativeSoon();
     });
     bridge.invoke('reader:native-mode').then(setNativeMode, () => {});
@@ -765,6 +793,19 @@ function textRuns(element) {
 // Video files of posts by post id, collected from X's API responses by a script in X's page (native app only).
 const postVideos = new Map();
 
+// A card's copy only changes when it is replaced (on a change of the post) or when a translation is shown or
+// switched, so its data is kept until then instead of being read from the page for every card on each publish.
+let nativePosts = new WeakMap();
+
+function cachedNativePost(copy) {
+    let post = nativePosts.get(copy);
+    if (!post) {
+        post = nativePost(copy);
+        nativePosts.set(copy, post);
+    }
+    return post;
+}
+
 // One post of a card, as plain data for the native cards.
 function nativePost(copy) {
     const names = Array.from(copy.querySelectorAll('[data-testid="User-Name"]'));
@@ -1049,7 +1090,7 @@ function notificationKey(node) {
     return JSON.stringify([text, notificationLink(node), node.querySelector('time[datetime]')?.dateTime]);
 }
 
-function makeNotificationCard(node, key, sourceNotification, showOriginal) {
+function makeNotificationCard(node, key, sourceNotification, showOriginal, read) {
     const card = document.createElement('div');
     card.className = 'x-reader-card x-reader-notification';
     card.tabIndex = 0;
@@ -1076,19 +1117,37 @@ function makeNotificationCard(node, key, sourceNotification, showOriginal) {
     card.addEventListener('keydown', event => {
         if (event.key === 'Enter') openNotification(event);
     });
-    displayNotification(card, node);
+    displayNotification(card, node, read);
     return card;
 }
 
-function displayNotification(card, node) {
-    const copy = copyCardContent(node);
+function displayNotification(card, node, read) {
+    const copy = copyCardContent(node, read);
     copy.inert = true;
-    card.setAttribute('aria-label', node.innerText.trim().slice(0, 160) || L('打开通知', 'Open notification'));
+    card.setAttribute('aria-label', read.label || L('打开通知', 'Open notification'));
     card.replaceChildren(copy);
 }
 
-function displayMember(entry, member, article) {
-    const copy = copyCardContent(article);
+// What copying a post or notification needs to read from X's page, read in one go before any card is written.
+// The signature covers what a card shows (text and counts, pictures, button states, theme), so a post X merely
+// rendered again is not copied again.
+function readSource(node, theme, notification) {
+    const states = Array.from(node.querySelectorAll(
+        '[data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], ' +
+        '[data-testid="bookmark"], [data-testid="removeBookmark"]'), control => control.dataset.testid);
+    const media = Array.from(node.querySelectorAll('img, video, [style*="background-image"]'), element =>
+        element.getAttribute('src') || element.getAttribute('poster') || element.style.backgroundImage || '');
+    return {
+        theme,
+        color: getComputedStyle(node).color,
+        label: notification ? node.innerText.trim().slice(0, 160)
+            : node.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim() || '',
+        signature: [theme, node.textContent, states.join(), media.join()].join('\u0000')
+    };
+}
+
+function displayMember(entry, member, article, read) {
+    const copy = copyCardContent(article, read);
     copy.dataset.xReaderPath = member.path;
     for (const [action, control] of Object.entries(actionControls(copy))) {
         if (!control) continue;
@@ -1099,7 +1158,7 @@ function displayMember(entry, member, article) {
     else entry.card.append(copy);
     member.copy = copy;
     if (member === entry.members[0]) {
-        const author = article.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]?.trim();
+        const author = read.label;
         const label = author ? L(`打开 ${author} 的原帖`, `Open ${author}'s post`) : L('打开原帖', 'Open post');
         entry.card.setAttribute('aria-label', entry.members.length > 1 ? label + threadSuffix : label);
     } else {
@@ -1163,6 +1222,8 @@ function showTranslation(element, original, result) {
 }
 
 function renderTranslation(element) {
+    const copy = element.closest('.x-reader-card-content');
+    if (copy) nativePosts.delete(copy);
     const state = translatedElements.get(element);
     const note = element.nextElementSibling;
     if (!state || !note?.classList.contains('x-reader-translated')) return;
@@ -1260,12 +1321,12 @@ function pumpTranslations() {
     }
 }
 
-function copyCardContent(source) {
+function copyCardContent(source, read) {
     const copy = source.cloneNode(true);
     copy.classList.add('x-reader-card-content');
     // Keep the original inherited text color, and the theme it belongs to, before adapting it to the reader theme.
-    copy.style.color = getComputedStyle(source).color;
-    copy.dataset.sourceTheme = pageTheme();
+    copy.style.color = read.color;
+    copy.dataset.sourceTheme = read.theme;
     copy.tabIndex = -1;
     for (const element of copy.querySelectorAll('a, button, input, [tabindex], [contenteditable]')) {
         element.tabIndex = -1;

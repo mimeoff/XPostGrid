@@ -126,14 +126,14 @@ struct NativeFeedView: View {
     /// Each card keeps the column it was first given (so a card, and a video playing in it, is never rebuilt
     /// because others arrived); a new card goes to the column that is shortest so far, by an estimate of heights.
     private func columns(count: Int, width: CGFloat) -> [[FeedCard]] {
-        layout.reset(count: count, timeline: model.feed.timeline)
+        layout.reset(count: count, width: width, timeline: model.feed.timeline)
         var columns = Array(repeating: [FeedCard](), count: count)
         var heights = Array(repeating: CGFloat(0), count: count)
         for card in model.feed.posts {
             let index = layout.column[card.id] ?? (heights.indices.min { heights[$0] < heights[$1] } ?? 0)
             layout.column[card.id] = index
             columns[index].append(card)
-            heights[index] += estimatedHeight(card, width: width) + 14
+            heights[index] += layout.height(of: card) { estimatedHeight($0, width: width) } + 14
         }
         return columns
     }
@@ -188,16 +188,29 @@ private struct FirstLoadIndicator: View {
     }
 }
 
-/// Remembers the column of each card until the number of columns or the timeline changes.
+/// Remembers the column of each card until the number of columns or the timeline changes, and each card's
+/// estimated height until it or the column width changes: the columns are worked out again whenever the view is,
+/// e.g. when the toolbar hides, and would otherwise measure the text of every card each time.
 final class ColumnLayout {
     var column: [String: Int] = [:]
+    private var heights: [String: (card: FeedCard, height: CGFloat)] = [:]
     private var count = 0
+    private var width: CGFloat = 0
     private var timeline = ""
 
-    func reset(count: Int, timeline: String) {
+    func reset(count: Int, width: CGFloat, timeline: String) {
+        if width != self.width || timeline != self.timeline { heights = [:] }
+        self.width = width
         guard count != self.count || timeline != self.timeline else { return }
         self.count = count
         self.timeline = timeline
         column = [:]
+    }
+
+    func height(of card: FeedCard, estimate: (FeedCard) -> CGFloat) -> CGFloat {
+        if let cached = heights[card.id], cached.card == card { return cached.height }
+        let height = estimate(card)
+        heights[card.id] = (card, height)
+        return height
     }
 }

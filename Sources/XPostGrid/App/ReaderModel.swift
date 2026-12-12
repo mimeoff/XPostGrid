@@ -440,6 +440,10 @@ extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // The page (e.g. closed by the system for its memory) starts over: its cards and their buttons are gone,
+        // so the native cards wait for the new ones instead of offering posts that can no longer be acted on.
+        feed = Feed(status: L("X 网页已重新启动，正在重新加载…", "X's page restarted; reloading…"))
+        shownPosts.removeAll()
         webView.reload()
     }
 
