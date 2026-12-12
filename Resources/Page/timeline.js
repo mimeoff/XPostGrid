@@ -1189,7 +1189,12 @@ function makeCard(entry) {
         const anchor = nativeAnchor || control;
         const action = control?.dataset.xReaderAction;
         const openPost = () => {
-            if (action === 'reply') requestComposer(false);
+            // A reply to a post X no longer shows (it refreshed the timeline since, while the app keeps the cards)
+            // opens X's reply composer for the post in the app's sheet, rather than the post.
+            if (action === 'reply') {
+                requestComposer(false);
+                return bridge.send('reader:reply-post', path);
+            }
             bridge.send('reader:open-post', path);
         };
         if (!action) return openPost();
@@ -1241,7 +1246,8 @@ function makeCard(entry) {
                 member.source = new WeakRef(article);
                 return run(article);
             }
-            if (Date.now() - started > 8000) return openPost();
+            // A reply has somewhere else to go, so it does not wait long (the cards are dimmed meanwhile).
+            if (Date.now() - started > (action === 'reply' ? 2500 : 8000)) return openPost();
             if (Date.now() - lastJump > 1500) {
                 window.scrollTo({ top: Math.max(0, member.pageY - window.innerHeight / 2), behavior: 'instant' });
                 lastJump = Date.now();

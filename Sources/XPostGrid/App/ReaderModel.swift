@@ -363,6 +363,13 @@ final class ReaderModel: NSObject, ObservableObject {
                 status = L("X 网页启动超时，正在重新加载…", "X took too long to start; reloading…")
                 webView.reloadFromOrigin()
             }
+        case "reader:reply-post":
+            // X's composer for a reply to the post, on a page of its own: the post may be gone from X's timeline.
+            guard let path = args.first as? String, post == nil,
+                  path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,
+                  let id = path.split(separator: "/").last,
+                  let url = URL(string: "https://x.com/intent/post?in_reply_to=\(id)") else { return }
+            post = PostRequest(id: path + "/reply", url: url)
         case "reader:open-post":
             guard let path = args.first as? String,
                   path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil,

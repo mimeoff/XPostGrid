@@ -29,8 +29,9 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - While the first posts load, a spinner like X's turns at the top of the feed; then the cards fade in.
 
 **Native interface (macOS 26 Liquid Glass)**
-- The toolbar, the topic buttons and the video controls use Liquid Glass. The cards have a translucent surface with a light rim and a soft shadow that looks like the glass but is drawn once, so it costs nothing while scrolling.
-- Clicking Reply dims the cards at once while X opens its composer.
+- The toolbar, the topic buttons and the video controls use Liquid Glass. Each card's surface (a soft fill, a rim brighter where the light comes from, and a shadow) is drawn once per appearance and stretched to every card, so it costs nothing while scrolling. The card under the pointer turns into live Liquid Glass.
+- Clicking Reply dims the cards at once while X opens its composer. If X has since dropped the post from its page, X's reply page for it opens in a sheet instead of the post.
+- A post or reply sheet shows a spinner while X loads, then fades in once the post or composer is ready, without X's white page, logo and half-built screens.
 - The topic bar at the top mirrors X's "For you" / "Following" tabs and topics, and scrolls sideways when they do not all fit.
 - The toolbar hides while you scroll down and comes back when you scroll up.
 - Light, dark and follow-the-system appearances.

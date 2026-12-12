@@ -13,7 +13,17 @@ struct PostSheet: View {
     @State private var keyMonitor: Any?
 
     var body: some View {
+        // The page stays hidden while X boots (a white page, its logo, a spinner, an empty composer that becomes the
+        // reply a moment later) and fades in once what was asked for is on it; the sheet shows our spinner meanwhile.
         WebView(webView: page.webView)
+            .opacity(page.ready ? 1 : 0)
+            .overlay {
+                if !page.ready {
+                    LoadingSpinner()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.smooth(duration: 0.2), value: page.ready)
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .frame(minWidth: 680, idealWidth: 680, minHeight: 480, idealHeight: 820)
             .onAppear {
@@ -89,6 +99,8 @@ struct PostSheet: View {
 final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var canGoBack = false
     @Published private(set) var title = L("帖子", "Post")
+    /// Whether the page shows what was asked for yet (see `readyScript`).
+    @Published private(set) var ready = false
     let webView: WKWebView
     private var onFailure: () -> Void = {}
     private var observations: [NSKeyValueObservation] = []
@@ -101,10 +113,36 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     }
     """
 
+    /// Says when the page is worth showing: the post (or, on the reply page, X's composer) is there and the page has
+    /// stopped changing for a moment, as X first renders an empty composer and fills in the post replied to after.
+    /// It gives up waiting after eight seconds and lets the page show as it is.
+    private static let readyScript = """
+    (() => {
+        if (!['x.com', 'www.x.com'].includes(location.hostname)) return;
+        const started = Date.now();
+        let last = '', since = 0;
+        const check = () => {
+            const reply = location.pathname.startsWith('/intent/') || location.pathname.startsWith('/compose/');
+            const key = document.querySelector(reply ? '[data-testid="tweetTextarea_0"]' : 'article[data-testid="tweet"]');
+            const shape = key ? [document.documentElement.scrollHeight, Math.round(key.getBoundingClientRect().top),
+                document.querySelectorAll('img').length].join() : '';
+            if (shape !== last) { last = shape; since = Date.now(); }
+            if ((key && Date.now() - since >= 300) || Date.now() - started > 8000) {
+                window.webkit.messageHandlers.postReady.postMessage(true);
+                return;
+            }
+            setTimeout(check, 50);
+        };
+        check();
+    })();
+    """
+
     override init() {
         let controller = WKUserContentController()
         controller.addUserScript(WKUserScript(source: styleScript(Self.css, id: "x-reader-embedded"),
                                               injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: readerWorld))
+        controller.addUserScript(WKUserScript(source: Self.readyScript, injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true, in: readerWorld))
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController = controller
@@ -112,6 +150,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         webView.customUserAgent = safariUserAgent
         super.init()
         webView.navigationDelegate = self
+        // No white page before X paints its own background.
+        webView.underPageBackgroundColor = .clear
+        webView.setValue(false, forKey: "drawsBackground")
+        controller.add(ReadyHandler { [weak self] in self?.ready = true }, contentWorld: readerWorld, name: "postReady")
         observations = [
             webView.observe(\.canGoBack) { [weak self] webView, _ in
                 MainActor.assumeIsolated { self?.canGoBack = webView.canGoBack }
@@ -136,12 +178,14 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
             return "@" + parts[0]
         }
         if parts.first == "search" { return L("搜索", "Search") }
+        if parts.first == "intent" || parts.first == "compose" { return L("回复", "Reply") }
         return "X"
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+        ready = true
         onFailure()
     }
 
@@ -155,5 +199,15 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
             return
         }
         decisionHandler(.allow)
+    }
+}
+
+/// Passes the page's "ready" message on without the content controller keeping the page alive.
+private final class ReadyHandler: NSObject, WKScriptMessageHandler {
+    let action: @MainActor () -> Void
+    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        MainActor.assumeIsolated { action() }
     }
 }
