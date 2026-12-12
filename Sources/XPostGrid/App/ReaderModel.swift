@@ -74,6 +74,16 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     let webView: WKWebView
+    /// New notifications popping up in the window's corner.
+    let notices = NoticeCenter()
+    private let noticeFetcher = NotificationFetcher()
+    /// X's unread notification count as last seen, nil before X's navigation has been read.
+    private var unreadNotifications: Int?
+    private var fetchingNotices = false
+    private var noticesSeenUntil: Date? {
+        get { UserDefaults.standard.object(forKey: "noticesSeenUntil") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "noticesSeenUntil") }
+    }
     private let translator = PostTranslator()
     private let handler = ScriptHandler()
     private var urlObservation: NSKeyValueObservation?
@@ -383,6 +393,7 @@ final class ReaderModel: NSObject, ObservableObject {
                 return NavItem(label: label, path: path, badge: (item["badge"] as? String) ?? "",
                                profile: (item["profile"] as? Bool) ?? false)
             }
+            notificationCountChanged()
         case "reader:nav-load":
             guard let path = args.first as? String, path.hasPrefix("/"), !path.hasPrefix("//"),
                   let url = URL(string: path, relativeTo: Self.home)?.absoluteURL, isXURL(url) else { return }
@@ -518,6 +529,48 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Notifications
+
+    /// When X's unread notification count goes up (X asks for it about every 30 seconds, and at launch), the newest
+    /// notifications are read and the new ones pop up. Not while X's notifications are on screen: they are there.
+    private func notificationCountChanged() {
+        guard let item = navItems.first(where: { $0.path == "/notifications" }) else { return }
+        let count = Int(item.badge.filter(\.isNumber)) ?? 0
+        let previous = unreadNotifications ?? 0
+        unreadNotifications = count
+        guard count > previous, currentPath?.hasPrefix("/notifications") != true else { return }
+        Task { await showNewNotifications(upTo: count) }
+    }
+
+    private func showNewNotifications(upTo count: Int) async {
+        guard !fetchingNotices else { return }
+        fetchingNotices = true
+        let fetched = await noticeFetcher.fetch()
+        fetchingNotices = false
+        guard let newest = fetched.compactMap(\.time).max(), currentPath?.hasPrefix("/notifications") != true else { return }
+        // The unread ones are the newest few on X's list; of those, the ones newer than any shown before.
+        let seenUntil = noticesSeenUntil
+        let fresh = fetched.prefix(min(count, 5)).filter { notice in
+            guard let time = notice.time else { return false }
+            return seenUntil.map { time > $0 } ?? true
+        }
+        noticesSeenUntil = max(newest, seenUntil ?? newest)
+        notices.enqueue(fresh.reversed())
+        // The count may have gone up again while X's page was read.
+        if let unread = unreadNotifications, unread > count { await showNewNotifications(upTo: unread) }
+    }
+
+    /// A notification's card opens what it is about: a post or profile in the detail window, X's grouped
+    /// notifications (more people liked a post) on X's own list.
+    func openNotice(_ notice: XNotice) {
+        notices.dismiss()
+        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url), post == nil {
+            post = PostRequest(id: link, url: url)
+        } else {
+            send("reader:nav-select", [["/notifications"]])
+        }
+    }
+
     private func updateNavigation() {
         if startingUp, let url = webView.url, url.path != "/home", url.absoluteString != "about:blank" {
             startingUp = false
@@ -529,6 +582,7 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         currentPath = path
         if path.hasPrefix("/notifications") {
+            notices.clear()
             active = .notifications
         } else if path == "/i/chat" || path.hasPrefix("/messages") {
             active = .messages

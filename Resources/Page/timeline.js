@@ -78,22 +78,55 @@ function startReader() {
     // once: X hands over its cells in batches, and a batch appearing together jumped the whole grid.
     const revealQueue = [];
     let revealTimer;
+    // X's notification element -> its card's key, to know a notification X changed in place.
+    const notificationKeys = new WeakMap();
     const revealInterval = 45;
-    function queueCard(card) {
-        revealQueue.push(card);
+    // A card goes where X has its item, when it is revealed. A notification goes by its time, newest first, as X
+    // orders them (X adds new ones at the top, and may have opened its list part way down). Other cards go after
+    // the card of the item before them in X's order, or before the one after it (X keeps only part of its list on
+    // its page, so an item's neighbours are looked for on both sides).
+    function queueCard(card, order, index) {
+        revealQueue.push({ card, order, index });
         if (!revealTimer) revealTimer = setTimeout(revealNext, 0);
+    }
+    function placeCard(card, order, index) {
+        const time = Number(card.dataset.xReaderTime);
+        if (time) {
+            // The notification cards are in order: the first one older than this goes after it.
+            const list = grid.children;
+            let low = 0, high = list.length;
+            while (low < high) {
+                const middle = (low + high) >> 1;
+                if (Number(list[middle].dataset.xReaderTime) >= time) low = middle + 1; else high = middle;
+            }
+            return grid.insertBefore(card, list[low] || null);
+        }
+        const placed = i => {
+            const other = order[i].key && cards.get(order[i].key)?.card;
+            return other !== card && other?.parentNode === grid ? other : null;
+        };
+        for (let i = index - 1; i >= 0; i--) {
+            const previous = placed(i);
+            if (previous) return previous.after(card);
+        }
+        for (let i = index + 1; i < order.length; i++) {
+            const next = placed(i);
+            if (next) return next.before(card);
+        }
+        grid.append(card);
     }
     function revealNext() {
         revealTimer = undefined;
-        const card = revealQueue.shift();
-        if (!card) {
+        const next = revealQueue.shift();
+        if (!next) {
             // The last one is in: the grid may now reach the end, where X is asked for more.
             scheduleSync();
             return;
         }
+        const { card, order, index } = next;
         card.classList.add('x-reader-entering');
         card.addEventListener('animationend', () => card.classList.remove('x-reader-entering'), { once: true });
-        grid.append(card);
+        placeCard(card, order, index);
         cardSizes.observe(card, { box: 'border-box' });
         revealTimer = setTimeout(revealNext, revealInterval);
     }
@@ -385,9 +418,17 @@ function startReader() {
                 }
             }
 
+            // X's list keeps only part of itself on its page and places each item with a translateY of its own,
+            // reusing and adding elements as it scrolls, so the elements' order is not always the list's: the
+            // notifications, people and articles are put in the list's order before their cards are placed.
+            if (webCardsPage(location.pathname)) {
+                for (const item of found) item.listY = listPosition(item.node);
+                found.sort((a, b) => a.listY - b.listY);
+            }
+
             // The previous post in X's order, so a reply drawn as connected to it joins the same card.
             let previous;
-            for (const { node, key, notification, links, pageY, read, person } of found) {
+            for (const [index, { node, key, notification, links, pageY, read, person }] of found.entries()) {
                 if (!key) {
                     previous = undefined;
                     continue;
@@ -411,13 +452,27 @@ function startReader() {
                         }
                         cards.set(key, entry);
                         cardsAdded++;
-                        queueCard(entry.card);
+                        queueCard(entry.card, found, index);
                     }
                     continue;
                 }
                 if (notification) {
                     previous = undefined;
-                    const existing = cards.get(key);
+                    let existing = cards.get(key);
+                    // X changed a notification in place (more people liked a post) and moved it up: its card is
+                    // the same one, updated and moved to where X has it now.
+                    const oldKey = notificationKeys.get(node);
+                    const old = !existing && oldKey && cards.get(oldKey);
+                    if (old && old.source.deref() === node) {
+                        cards.delete(oldKey);
+                        cards.set(key, old);
+                        old.card.dataset.xReaderKey = key;
+                        old.card.dataset.xReaderTime = notificationTime(node);
+                        existing = old;
+                        old.card.remove();
+                        queueCard(old.card, found, index);
+                    }
+                    notificationKeys.set(node, key);
                     if (existing) {
                         if (read && read.signature !== existing.signature) {
                             displayNotification(existing.card, node, read);
@@ -432,7 +487,7 @@ function startReader() {
                         }, read);
                         cards.set(key, entry);
                         cardsAdded++;
-                        queueCard(entry.card);
+                        queueCard(entry.card, found, index);
                     }
                     dirtyCards.delete(node);
                     continue;
@@ -1635,17 +1690,33 @@ function notificationLink(node) {
         (urls.length === 1 ? urls[0] : undefined);
 }
 
+// A notification's time in milliseconds (its latest activity, which X orders them by), or '' if it shows none.
+function notificationTime(node) {
+    return Date.parse(node.querySelector('time[datetime]')?.dateTime) || '';
+}
+
+// Where an item sits in X's list: its cell's translateY (no layout needed), or failing that its place on the page.
+function listPosition(node) {
+    const cell = node.closest('[data-testid="cellInnerDiv"]');
+    const y = /translateY\((-?[\d.]+)px\)/.exec(cell?.style.transform || '');
+    return y ? Number(y[1]) : node.getBoundingClientRect().top + window.scrollY;
+}
+
+// A notification's key leaves out the time as shown ("6 h"), which changes as it ages: its exact time stands for it.
 function notificationKey(node) {
-    const text = node.innerText.replace(/\s+/g, ' ').trim();
+    const time = node.querySelector('time[datetime]');
+    let text = node.innerText;
+    if (time?.innerText) text = text.replace(time.innerText, '');
+    text = text.replace(/\s+/g, ' ').trim();
     if (!text && !notificationLink(node)) return null;
-    return JSON.stringify([text, notificationLink(node), node.querySelector('time[datetime]')?.dateTime]);
+    return JSON.stringify([text, notificationLink(node), time?.dateTime]);
 }
 
 function makeNotificationCard(node, key, sourceNotification, showOriginal, read) {
     const destination = notificationLink(node);
     const card = makeWebCard('x-reader-notification', 'link', () => {
         const source = sourceNotification();
-        if (source?.isConnected && notificationKey(source) === key) {
+        if (source?.isConnected && notificationKey(source) === card.dataset.xReaderKey) {
             const target = source.closest('a[href], [role="link"], [role="button"]') || source;
             target.click();
             return;
@@ -1658,6 +1729,8 @@ function makeNotificationCard(node, key, sourceNotification, showOriginal, read)
             bridge.send('reader:open-notification', url.pathname + url.search + url.hash);
         }
     });
+    card.dataset.xReaderKey = key;
+    card.dataset.xReaderTime = notificationTime(node);
     displayNotification(card, node, read);
     return card;
 }

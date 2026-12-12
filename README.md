@@ -48,7 +48,8 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 **Sidebar and navigation**
 - The sidebar mirrors X's own left navigation as X shows it to your account (home, explore, notifications, chat, history, creator studio and so on), with its unread counts, and follows X when X changes it. The items from X's "More" menu are listed below.
 - The sidebar and the Post button move within X's page, as X's own links do, instead of loading a new page. This is quicker, and avoids X stopping on its start screen when the app's web view loads it at another address.
-- Notifications ("All" and "Mentions") are shown as cards of one size as well, lined up in rows and columns. The cards are compact: a reply shows its "Replying to" line and one line of its text, so its actions always show; anything longer fades out at the bottom of the card.
+- New notifications pop up as cards in the window's bottom right corner: the kind's icon (a like, repost, follow, reply or mention), who it is from with their pictures, what happened, the post it is about and when. They come one at a time, oldest first, each for six seconds (it stays while the pointer is on it), with "N more" and the waiting cards stacked behind. A card opens the post or profile in a detail window, or X's notifications for a grouped one ("A and 7 others followed you"). They stop while X's notifications are on screen, and none is shown twice.
+- Notifications ("All" and "Mentions") are shown as cards of one size as well, lined up in rows and columns, newest first: a notification X adds or brings up goes to its place by its time. The cards are compact: a reply shows its "Replying to" line and one line of its text, so its actions always show; anything longer fades out at the bottom of the card.
 - Your articles (drafts and published, in two tabs) are shown as cards too: status and time, title and opening lines, with X's own menu (edit in focus mode, preview, delete) on each. A card opens the article in a detail window, as X's read-only preview, and the first card starts a new one.
 - Notification and people cards fit the window: more columns as it widens, one on a narrow window, and a card stops growing (520 points for notifications, 460 for articles, 420 for people) and sits in the middle of a wider column rather than stretching. These pages scroll with one scrollbar, the cards': X's page under them loads more without showing its own.
 - Notification, people and article cards look like the native cards on Home: the same surface, rim and shadows over the same backdrop, and the card under the pointer turns to glass.
@@ -92,6 +93,7 @@ Sources/XPostGrid/
   Feed/                   Native cards: collection view and masonry layout, card content, images, video
   Web/
     PageScripts.swift     Scripts and helpers injected into the X page
+  Notify/                 Pop-up cards for new notifications, and reading them from X's notifications page
   Translation/            Apple on-device translation and Google Translate
   Debug/                  Debug-only page inspection (./build.sh --debug-probe)
 Resources/
@@ -111,6 +113,7 @@ build.sh                  Build script
 3. The app draws each card with SwiftUI inside an AppKit collection view, placed by its own masonry layout. Each card's height is measured once for its content and the column width. Changes to cards already on screen wait until scrolling stops. Near the end of the cards the app tells the page to scroll further, so X loads the next page.
 4. Liking, replying, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website.
 5. The page also reads X's left navigation and sends it to the app for the sidebar. A sidebar item clicks the matching link on X's page; a page X has no link for is reached through X's router.
+6. When X's unread notification count goes up (X checks about every 30 seconds), the app loads X's notifications page in a second web view that is never shown, reads the newest notifications and lets the page go. X marks everything read when that page opens; in this web view that request is blocked, so the unread count stays as it was.
 
 ## License
 

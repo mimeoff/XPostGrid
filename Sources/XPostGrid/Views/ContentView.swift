@@ -41,6 +41,9 @@ struct ContentView: View {
                         .zIndex(model.feed.overlay ? 0 : 1)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                NoticeStack(center: model.notices, open: model.openNotice)
+            }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
