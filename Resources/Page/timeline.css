@@ -135,13 +135,29 @@
     animation: none !important;
 }
 
+/* A notification or person card fades in and rises into place as it is shown (see queueCard in timeline.js). */
+#x-reader-panel .x-reader-card.x-reader-entering {
+    animation: x-reader-card-in .34s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+@keyframes x-reader-card-in {
+    from { opacity: 0; translate: 0 14px; scale: .98; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #x-reader-panel .x-reader-card.x-reader-entering { animation-duration: .01s; }
+}
+
 #x-reader-panel .x-reader-notification {
     min-height: 72px;
 }
 
 /* A person in a list of people: avatar, name and handle beside X's follow button, and the bio under them. */
+/* Every person card has the same height (the head and three lines of bio), so the cards line up in rows: 154px
+   with the 14px gap is a whole number of the grid's 4px rows. */
 #x-reader-panel .x-reader-person {
     box-sizing: border-box;
+    height: 154px;
     padding: 14px 16px;
 }
 
@@ -252,7 +268,7 @@
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
+    -webkit-line-clamp: 3;
     overflow: hidden;
 }
 

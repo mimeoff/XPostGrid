@@ -72,6 +72,35 @@ function startReader() {
     const dirtyCards = new WeakSet();
     const cardSizes = new ResizeObserver(positionCards);
 
+    // Notification and people cards are shown one after another, each fading in, rather than a page of them at
+    // once: X hands over its cells in batches, and a batch appearing together jumped the whole grid.
+    const revealQueue = [];
+    let revealTimer;
+    const revealInterval = 45;
+    function queueCard(card) {
+        revealQueue.push(card);
+        if (!revealTimer) revealTimer = setTimeout(revealNext, 0);
+    }
+    function revealNext() {
+        revealTimer = undefined;
+        const card = revealQueue.shift();
+        if (!card) {
+            // The last one is in: the grid may now reach the end, where X is asked for more.
+            scheduleSync();
+            return;
+        }
+        card.classList.add('x-reader-entering');
+        card.addEventListener('animationend', () => card.classList.remove('x-reader-entering'), { once: true });
+        grid.append(card);
+        cardSizes.observe(card, { box: 'border-box' });
+        revealTimer = setTimeout(revealNext, revealInterval);
+    }
+    function clearRevealQueue() {
+        revealQueue.length = 0;
+        clearTimeout(revealTimer);
+        revealTimer = undefined;
+    }
+
     function publishToolbar(entries) {
         toolbarControls.clear();
         const items = [];
@@ -298,6 +327,7 @@ function startReader() {
             cardsAdded = 0;
             newFeedSession();
             autoFillCount = -1;
+            clearRevealQueue();
             grid.replaceChildren();
             panel.scrollTop = 0;
         }
@@ -361,8 +391,7 @@ function startReader() {
                         displayPerson(entry.card, person);
                         cards.set(key, entry);
                         cardsAdded++;
-                        grid.append(entry.card);
-                        cardSizes.observe(entry.card, { box: 'border-box' });
+                        queueCard(entry.card);
                     }
                     continue;
                 }
@@ -383,8 +412,7 @@ function startReader() {
                         }, read);
                         cards.set(key, entry);
                         cardsAdded++;
-                        grid.append(entry.card);
-                        cardSizes.observe(entry.card, { box: 'border-box' });
+                        queueCard(entry.card);
                     }
                     dirtyCards.delete(node);
                     continue;
@@ -445,7 +473,7 @@ function startReader() {
         if (nativeMode && !webCardsPage(location.pathname)) evictCards();
         panel.hidden = !enabled || nativeSurface || (cards.size === 0 && !waitingForPosts);
         if (loading && (panel.hidden || !nearBottom())) finishLoading();
-        if (!loading && autoFillCount !== cardsAdded && nearBottom()) {
+        if (!loading && !revealQueue.length && autoFillCount !== cardsAdded && nearBottom()) {
             autoFillCount = cardsAdded;
             loadWhenNearBottom();
         }
@@ -740,7 +768,7 @@ function startReader() {
     }
 
     function loadWhenNearBottom() {
-        if (loading || panel.hidden || cards.size === 0 || !nearBottom()) return;
+        if (loading || revealQueue.length || panel.hidden || cards.size === 0 || !nearBottom()) return;
         loading = true;
         // X's page may have been following cards further up; X fetches more only at the end of its timeline.
         if (nativeMode) window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
@@ -1396,7 +1424,8 @@ function readPerson(cell) {
         avatar,
         badge: badge ? getComputedStyle(badge).color : '',
         followsYou: cell.querySelector('[data-testid="userFollowIndicator"]')?.innerText.trim() || '',
-        bio: personText(bio).slice(0, 400),
+        // Blank lines are dropped: the card shows three lines of bio.
+        bio: personText(bio).replace(/\n\s*\n+/g, '\n').slice(0, 400),
         button: button ? { label: button.innerText.trim(), following: /-(?:unfollow|cancel)$/.test(button.dataset.testid) } : null
     };
     person.signature = JSON.stringify(person);
