@@ -205,8 +205,9 @@ html.x-reader-composer-open #layers :is([data-testid="GrokDrawer"], [data-testid
     visibility: hidden !important;
 }
 
-/* Native cards draw the timeline; the web cards stay laid out (for positions, text and actions) but unseen. */
-html.x-reader-native #x-reader-panel .x-reader-grid {
+/* Native cards draw the timeline; the web cards stay laid out (for positions, text and actions) but unseen. The
+   notifications have no native cards, and keep showing theirs. */
+html.x-reader-native:not(.x-reader-notifications-page) #x-reader-panel .x-reader-grid {
     /* Not visibility: hidden, which would also empty innerText. */
     opacity: 0;
 }

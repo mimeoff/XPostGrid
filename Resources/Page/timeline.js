@@ -211,6 +211,8 @@ function startReader() {
         syncNav();
         const primary = document.querySelector('[data-testid="primaryColumn"]');
         const notifications = /^\/notifications(?:\/|$)/.test(location.pathname);
+        // The notifications are shown as web cards even with native cards on (see timeline.css).
+        document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
         const timeline = notifications || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
