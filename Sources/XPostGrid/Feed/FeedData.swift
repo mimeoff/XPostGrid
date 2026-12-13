@@ -104,10 +104,12 @@ struct FeedArchive {
                     cards[index] = nil
                     removed = true
                 }
+                var card = card
                 if let old = cards[first] {
                     for post in old.members where positions[post.path] == first { positions[post.path] = nil }
+                    let before = Dictionary(old.members.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+                    card.members = card.members.map { post in before[post.path].map(post.keeping) ?? post }
                 }
-                var card = card
                 card.after = nil
                 cards[first] = card
                 for post in card.members { positions[post.path] = first }
@@ -157,7 +159,7 @@ struct FeedArchive {
 /// One card: a post, or several connected posts of a thread.
 struct FeedCard: Decodable, Equatable, Identifiable {
     let id: String
-    let members: [FeedPost]
+    var members: [FeedPost]
     /// As the page sends a card: the card before it in X's order ("" when it is the first), so a new one goes in
     /// its place. Not kept with the card.
     var after: String?
@@ -210,13 +212,31 @@ struct FeedPost: Decodable, Equatable, Identifiable {
     let runs: [[String?]]
     let note: String?
     let showMore: Bool
-    let photos: [Media]
-    let video: Media?
-    let link: Link?
-    let quote: Quote?
+    var photos: [Media]
+    var video: Media?
+    var link: Link?
+    var quote: Quote?
     let actions: [String: Action]
 
     var id: String { path }
+
+    /// This post read again, with what was read of it before and is missing now: X shows a post's pictures, link
+    /// preview and quoted post a moment after the post when it renders it again, and the card would shrink and grow.
+    func keeping(_ old: FeedPost) -> FeedPost {
+        var post = self
+        if post.photos.isEmpty { post.photos = old.photos }
+        if post.video == nil { post.video = old.video }
+        if post.link == nil { post.link = old.link } else if post.link?.image == nil, let image = old.link?.image,
+                                                             let link = post.link {
+            post.link = Link(image: image, aspect: old.link?.aspect ?? link.aspect, title: link.title, label: link.label,
+                             excerpt: link.excerpt)
+        }
+        if post.quote == nil { post.quote = old.quote } else if post.quote?.photo == nil, let photo = old.quote?.photo,
+                                                               let quote = post.quote {
+            post.quote = Quote(author: quote.author, avatar: quote.avatar, text: quote.text, photo: photo)
+        }
+        return post
+    }
 
     var attributedText: AttributedString {
         var result = AttributedString()

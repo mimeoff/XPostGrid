@@ -262,11 +262,7 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
                         arrivals[id] = now
                     }
                 }
-                // A card that came in among the others (X's list had it above cards already here) moves the ones
-                // after it: they are given their columns again, so the cards read in X's order.
-                if let first = inserted.map(\.item).min(), first < new.count - inserted.count {
-                    layout.releaseColumns(of: new[first...].map(\.id))
-                }
+                layout.arrange(inserted: Set(inserted.map(\.item)), in: new, seenTo: scrollView.contentView.bounds.maxY)
                 collectionView.performBatchUpdates {
                     cards = new
                     if !removed.isEmpty { collectionView.deleteItems(at: removed) }
@@ -564,13 +560,27 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
 
     var hasEstimates: Bool { !estimates.isEmpty }
 
-    /// These cards go to the shortest column again, as if they had just come.
-    func releaseColumns(of ids: some Sequence<String>) {
-        for id in ids { column[id] = nil }
+    /// Where each card is, by id, as last worked out.
+    private var placed: [String: CGRect] = [:]
+    /// Cards that came in among cards already seen, and the seen card they go after.
+    private var later: [String: String] = [:]
+
+    /// Cards came in among the others (X's list had them above cards already here). Cards that have been seen
+    /// (above the bottom of the screen) stay where they are: one that came among them goes after the last of them.
+    /// The cards after that, not seen yet, are given their columns again, so they read in X's order.
+    func arrange(inserted: Set<Int>, in cards: [FeedCard], seenTo bottom: CGFloat) {
+        guard let first = inserted.min(), first < cards.count - inserted.count else { return }
+        let lastSeen = cards.indices.last { !inserted.contains($0) && (placed[cards[$0].id]?.minY ?? .infinity) < bottom }
+        if let lastSeen {
+            for index in inserted where index < lastSeen { later[cards[index].id] = cards[lastSeen].id }
+        }
+        for card in cards[max(first, (lastSeen ?? -1) + 1)...] { column[card.id] = nil }
     }
 
     func reset() {
         column = [:]
+        placed = [:]
+        later = [:]
         heights = [:]
         estimates = []
         frames = []
@@ -600,12 +610,12 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
         headerFrame = header > 0 ? CGRect(x: left, y: grid.spacing, width: grid.contentWidth, height: header) : nil
         let firstTop = grid.spacing + (header > 0 ? header + grid.spacing : 0)
         var tops = Array(repeating: firstTop, count: grid.count)
-        var frames: [CGRect] = []
         let cards = source.allCards
-        frames.reserveCapacity(cards.count)
+        var frames = Array(repeating: CGRect.zero, count: cards.count)
         estimates = []
         firstEstimateY = .infinity
-        for card in cards {
+        for position in Self.order(of: cards, later: later) {
+            let card = cards[position]
             let index = column[card.id].flatMap { $0 < grid.count ? $0 : nil }
                 ?? (tops.indices.min { tops[$0] < tops[$1] } ?? 0)
             column[card.id] = index
@@ -621,13 +631,33 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
                 estimates.append((card, grid.columnWidth))
                 firstEstimateY = min(firstEstimateY, top)
             }
-            frames.append(CGRect(x: left + CGFloat(index) * (grid.columnWidth + grid.spacing), y: top,
-                                 width: grid.columnWidth, height: height))
+            frames[position] = CGRect(x: left + CGFloat(index) * (grid.columnWidth + grid.spacing), y: top,
+                                      width: grid.columnWidth, height: height)
             tops[index] = top + height + grid.spacing
         }
         self.frames = frames
+        placed = Dictionary(zip(cards.map(\.id), frames), uniquingKeysWith: { first, _ in first })
         // Room at the end for the status line under the cards.
         contentHeight = (tops.max() ?? firstTop) + 44
+    }
+
+    /// The order the cards are placed in: X's, except that a card that came among cards already seen comes after
+    /// the last of them (see `arrange`).
+    private static func order(of cards: [FeedCard], later: [String: String]) -> [Int] {
+        guard !later.isEmpty else { return Array(cards.indices) }
+        let index = Dictionary(cards.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var waiting: [String: [Int]] = [:]
+        var order: [Int] = []
+        order.reserveCapacity(cards.count)
+        for (position, card) in cards.enumerated() {
+            if let after = later[card.id], let target = index[after], target > position {
+                waiting[after, default: []].append(position)
+                continue
+            }
+            order.append(position)
+            if let held = waiting.removeValue(forKey: card.id) { order += held }
+        }
+        return order
     }
 
     /// Measures the highest card that only has an estimate; false when there is none left.

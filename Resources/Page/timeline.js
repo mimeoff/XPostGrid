@@ -734,6 +734,19 @@ function startReader() {
         nativePosts = new WeakMap();
         publishNativeSoon();
     });
+    document.addEventListener('xpostgrid:media', event => {
+        try {
+            const media = JSON.parse(event.detail);
+            for (const [map, found] of [[postPhotos, media.photos], [postQuotes, media.quotes], [postLinks, media.links]]) {
+                for (const [id, value] of Object.entries(found || {})) map.set(id, value);
+                while (map.size > 5000) map.delete(map.keys().next().value);
+            }
+        } catch {
+            return;
+        }
+        nativePosts = new WeakMap();
+        publishNativeSoon();
+    });
     document.addEventListener('xpostgrid:covers', event => {
         try {
             for (const [id, cover] of Object.entries(JSON.parse(event.detail))) {
@@ -1196,6 +1209,11 @@ function textRuns(element) {
 
 // Video files of posts by post id, collected from X's API responses by a script in X's page (native app only).
 const postVideos = new Map();
+// From X's API responses, there before X's page shows them: post id -> its photos [{ url, aspect }], the id of the
+// post it quotes, its link preview's picture { url, aspect }.
+const postPhotos = new Map();
+const postQuotes = new Map();
+const postLinks = new Map();
 // Post id -> its X article's cover { url, aspect }, from X's API responses.
 const articleCovers = new Map();
 // Profile pictures by lowercased handle, from the same responses.
@@ -1241,10 +1259,20 @@ function nativePost(copy) {
         const bounds = element.getBoundingClientRect();
         return image?.src ? { url: image.src, aspect: bounds.height > 0 ? bounds.width / bounds.height : 1.5 } : null;
     };
+    const id = copy.dataset.xReaderPath.split('/').pop();
+    // X's API's photos, when it gave them, rather than those on X's page, which come a moment after the post: the
+    // card has its height from the first, and keeps it. A medium size, as on X's page.
+    const apiPhotos = id => postPhotos.get(id)?.map(item => ({
+        url: item.url.replace(/\.(jpe?g|png|webp)$/i, (_, ext) => `?format=${ext.toLowerCase() === 'jpeg' ? 'jpg' : ext.toLowerCase()}&name=medium`),
+        aspect: item.aspect || 1.5
+    }));
+    const knownPhotos = apiPhotos(id);
+    const knownLink = postLinks.get(id);
+    const file = postVideos.get(id)?.[0];
     const main = own('[data-testid="tweetText"]')[0];
     const note = main?.nextElementSibling?.classList.contains('x-reader-translated') ? main.nextElementSibling.textContent : null;
     const video = own('[data-testid="videoPlayer"], [data-testid="videoComponent"]')[0];
-    const poster = video?.querySelector('video')?.poster || video?.querySelector('img')?.src;
+    const poster = video?.querySelector('video')?.poster || video?.querySelector('img')?.src || file?.poster;
     const videoBounds = video?.getBoundingClientRect();
     // The same picture comes at different sizes (?name=small, &format=jpg), so it is compared without the query.
     const mediaKey = url => url.split('?')[0].replace(/\.(jpe?g|png|webp)$/i, '');
@@ -1265,11 +1293,17 @@ function nativePost(copy) {
     let quote = null;
     if (quoteRoot) {
         const quotePhoto = quoteRoot.querySelector('[data-testid="tweetPhoto"]');
+        // The quoted post's first photo, or its video's picture, from X's API when X's page has not shown it yet.
+        const quoted = postQuotes.get(id);
+        const quotedPoster = quoted && postVideos.get(quoted)?.[0]?.poster;
+        const knownQuotePhoto = quoted && (apiPhotos(quoted)?.[0] ||
+            (quotedPoster ? { url: quotedPoster, aspect: postVideos.get(quoted)[0].aspect || 16 / 9 } : null));
         quote = {
             author: author(names[1]),
             avatar: avatar(quoteRoot.querySelector(avatarSelector), author(names[1])),
             text: plainText(quoteRoot.querySelector('[data-testid="tweetText"]')),
-            photo: quotePhoto ? photo(quotePhoto) : null
+            // X's API's first, the same shape before and after X's page shows it.
+            photo: knownQuotePhoto || (quotePhoto ? photo(quotePhoto) : null)
         };
     }
     return {
@@ -1282,26 +1316,25 @@ function nativePost(copy) {
         note,
         showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
         // X wraps a video in a tweetPhoto too, and may show its poster as a plain image: neither is a photo of its own.
-        photos: own('[data-testid="tweetPhoto"]')
+        photos: knownPhotos || own('[data-testid="tweetPhoto"]')
             .filter(element => !element.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]')
                 && !element.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], video'))
             .map(photo).filter(item => item && (!poster || mediaKey(item.url) !== mediaKey(poster))),
         video: poster ? (() => {
-            const id = copy.dataset.xReaderPath.split('/').pop();
-            const file = postVideos.get(id)?.[0];
             return {
                 url: poster,
-                aspect: videoBounds?.height > 0 ? videoBounds.width / videoBounds.height : (file?.aspect || 16 / 9),
+                // X's API's shape first, the same before and after X's page shows the video.
+                aspect: file?.aspect || (videoBounds?.height > 0 ? videoBounds.width / videoBounds.height : 16 / 9),
                 // HLS starts quickly at a size that suits; GIFs only come as a small mp4.
                 src: (file?.gif ? file?.mp4 : file?.hls || file?.mp4) || null,
                 gif: Boolean(file?.gif)
             };
         })() : null,
         link: link ? {
-            image: linkImage || null,
-            aspect: linkBounds?.height > 0 ? linkBounds.width / linkBounds.height : 1.91,
+            image: linkImage || knownLink?.url || null,
+            aspect: knownLink?.aspect || (linkBounds?.height > 0 ? linkBounds.width / linkBounds.height : 1.91),
             title: link.innerText.split('\n').map(part => part.trim()).filter(Boolean).slice(0, 3).join('\n')
-        } : articleTeaser(copy, copy.dataset.xReaderPath.split('/').pop()),
+        } : articleTeaser(copy, id),
         quote,
         actions
     };

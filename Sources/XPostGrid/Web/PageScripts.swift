@@ -63,6 +63,11 @@ let videoScript = #"""
     };
     const scan = data => {
         const found = {};
+        // What X's page shows a moment after a post, so that a card read before would grow when it came: the post's
+        // photos and their shapes, the post it quotes (whose photos are here too), its link preview's picture.
+        const photos = {};
+        const quotes = {};
+        const links = {};
         // Profile pictures by handle: X renders a post's picture a moment after the post, so a post copied at once
         // (and gone from X's page before the picture came) would have none.
         const avatars = {};
@@ -99,12 +104,35 @@ let videoScript = #"""
                     };
                 }).filter(item => item.mp4 || item.hls);
                 if (videos.length) found[node.id_str] = videos;
+                const stills = media.filter(item => item?.type === 'photo' && typeof item.media_url_https === 'string')
+                    .map(item => ({
+                        url: item.media_url_https,
+                        aspect: item.original_info?.height > 0 ? item.original_info.width / item.original_info.height : null
+                    }));
+                if (stills.length) photos[node.id_str] = stills;
+            }
+            if (typeof node.id_str === 'string' && typeof node.quoted_status_id_str === 'string') {
+                quotes[node.id_str] = node.quoted_status_id_str;
+            }
+            const card = node.card?.legacy;
+            if (typeof node.rest_id === 'string' && Array.isArray(card?.binding_values)) {
+                const values = Object.fromEntries(card.binding_values.map(item => [item?.key, item?.value?.image_value]));
+                const image = ['summary_photo_image_large', 'photo_image_full_size_large', 'thumbnail_image_large',
+                    'player_image_large'].map(key => values[key]).find(value => typeof value?.url === 'string');
+                if (image) {
+                    // As X's page shows it: a large picture at 1.91:1, a small one square.
+                    const large = /large|player/.test(card.name || '') || Boolean(values.summary_photo_image_large);
+                    links[node.rest_id] = { url: image.url, aspect: large ? 1.91 : 1 };
+                }
             }
             for (const key in node) walk(node[key], depth + 1);
         };
         walk(data, 0);
         if (Object.keys(found).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:videos', { detail: JSON.stringify(found) }));
+        }
+        if (Object.keys(photos).length || Object.keys(quotes).length || Object.keys(links).length) {
+            document.dispatchEvent(new CustomEvent('xpostgrid:media', { detail: JSON.stringify({ photos, quotes, links }) }));
         }
         if (Object.keys(covers).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:covers', { detail: JSON.stringify(covers) }));
