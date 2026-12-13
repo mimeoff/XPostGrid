@@ -676,6 +676,28 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
+    /// A path of the signed-in account's (its profile, or one of its posts).
+    private func isOwn(_ path: String) -> Bool {
+        guard let own = navItems.first(where: \.profile)?.path.split(separator: "/").first?.lowercased() else { return false }
+        return path.split(separator: "/").first?.lowercased() == own
+    }
+
+    /// X published an article and went from its editor to the post it made for it, in X's own wide page. The window
+    /// goes back to the list of articles (the next one to publish), and the article as published opens over it in
+    /// the detail window, where it can be read, liked, shared and so on.
+    private func articlePublished(_ path: String) {
+        if let list = webView.backForwardList.backList.last(where: { Self.isArticlesList($0.url.path) }) {
+            webView.go(to: list)
+        } else {
+            webView.load(URLRequest(url: URL(string: "https://x.com/compose/articles")!))
+        }
+        openInSheet(path)
+    }
+
+    private static func isArticlesList(_ path: String) -> Bool {
+        path.range(of: #"^/compose/articles/?$"#, options: .regularExpression) != nil
+    }
+
     /// X's editor for an article, or its focus mode.
     private static func isArticleEditor(_ path: String) -> Bool {
         path.range(of: #"^/compose/articles/edit/\d+(/focus)?/?$"#, options: .regularExpression) != nil
@@ -708,8 +730,12 @@ final class ReaderModel: NSObject, ObservableObject {
             canGoBack = false
             return
         }
+        let previous = currentPath
         currentPath = path
         canGoBack = webView.canGoBack && (isOthersProfile(path) || Self.isArticleEditor(path))
+        if let previous, Self.isArticleEditor(previous), Self.isPostPath(path), isOwn(path) {
+            articlePublished(path)
+        }
         if path.hasPrefix("/notifications") {
             notices.clear()
             active = .notifications
