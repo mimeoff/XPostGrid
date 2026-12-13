@@ -443,7 +443,8 @@ function startReader() {
 
             // The previous post in X's order, so a reply drawn as connected to it joins the same card.
             let previous;
-            for (const [index, { node, key, notification, links, pageY, read, person }] of found.entries()) {
+            for (const [index, { node, key, notification, links, pageY, read: readNow, person }] of found.entries()) {
+                let read = readNow;
                 if (!key) {
                     previous = undefined;
                     continue;
@@ -509,6 +510,17 @@ function startReader() {
                 }
 
                 let entry = postGroups.get(key);
+                if (entry && links.up && previous?.down && previous.entry !== entry && entry.key === key &&
+                    entry.members.length === 1) {
+                    // A reply that got a card of its own before X drew the line to the post it answers joins that
+                    // post's card.
+                    cards.delete(key);
+                    postGroups.delete(key);
+                    cardSizes.unobserve(entry.card);
+                    entry.card.remove();
+                    entry = undefined;
+                    read = read || readSource(node, sourceTheme, false);
+                }
                 if (!entry && links.up && previous?.down) entry = previous.entry;
                 if (!entry) {
                     entry = { key, members: [] };
@@ -1424,15 +1436,19 @@ function actionControls(article) {
 const threadLinkCache = new WeakMap();
 
 function threadLinks(article) {
-    const cached = threadLinkCache.get(article);
-    if (cached) return cached;
     const avatar = article.querySelector('[data-testid="Tweet-User-Avatar"]');
-    const bounds = avatar?.getBoundingClientRect();
-    if (!bounds?.width) return {};
+    if (!avatar) return {};
     let column = avatar;
     for (let level = 0; level < 3 && column.parentElement && column.parentElement !== article; level++) {
         column = column.parentElement;
     }
+    // X draws the line to the next post once it has that post, which can be after this one was first read: the
+    // answer is kept only while the avatar's column has the same elements.
+    const elements = column.getElementsByTagName('div').length;
+    const cached = threadLinkCache.get(article);
+    if (cached?.elements === elements) return cached.links;
+    const bounds = avatar.getBoundingClientRect();
+    if (!bounds.width) return {};
     const center = (bounds.left + bounds.right) / 2;
     const links = {};
     for (const line of column.querySelectorAll('div')) {
@@ -1442,7 +1458,7 @@ function threadLinks(article) {
         if (box.bottom <= bounds.top + 1) links.up = true;
         else if (box.top >= bounds.bottom - 1) links.down = true;
     }
-    threadLinkCache.set(article, links);
+    threadLinkCache.set(article, { elements, links });
     return links;
 }
 
