@@ -355,6 +355,65 @@ html.x-reader-articles-page #x-reader-panel .x-reader-grid { --x-reader-card-min
     font-size: 14px;
     font-weight: 600;
 }
+
+/* Clicked: X is making the draft. The plus turns into a spinner, and the card takes no more clicks. */
+#x-reader-panel .x-reader-article-new[data-pending] {
+    cursor: progress;
+    color: var(--reader-accent);
+    outline-color: var(--reader-accent);
+}
+
+#x-reader-panel .x-reader-article-new[data-pending] .x-reader-article-plus {
+    font-size: 0;
+    background: none;
+    border: 2.5px solid color-mix(in srgb, var(--reader-accent) 25%, transparent);
+    border-top-color: var(--reader-accent);
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    margin: 6px;
+    animation: x-reader-spin .8s linear infinite;
+}
+
+@keyframes x-reader-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+    #x-reader-panel .x-reader-article-new[data-pending] .x-reader-article-plus { animation-duration: 2.4s; }
+}
+
+/* X's article editor: the app's sidebar stands for X's navigation, and the app's cards of articles for X's list
+   beside the editor (hidden only while X shows both: on a narrow window X shows the editor alone). The editor
+   takes the room, its text centred as X keeps it, and its row of formatting buttons centred over the text. */
+html.x-reader-article-editor header[role="banner"] { display: none !important; }
+
+html.x-reader-article-editor main[role="main"] {
+    flex-grow: 1 !important;
+    align-items: stretch !important;
+}
+
+html.x-reader-article-editor main[role="main"] > div,
+html.x-reader-article-editor main[role="main"] > div > div,
+html.x-reader-article-editor main[role="main"] > div > div > div {
+    width: 100% !important;
+    max-width: none !important;
+}
+
+html.x-reader-article-editor main[role="main"] > div > div > div > section:first-child:not(:last-child) {
+    display: none !important;
+}
+
+html.x-reader-article-editor main[role="main"] > div > div > div > section:last-child {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+    border: 0 !important;
+}
+
+html.x-reader-article-editor div:has(> div > div > button[data-testid="btn-bold"]) {
+    width: 100% !important;
+    max-width: 780px !important;
+    margin: 0 auto !important;
+}
 html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-card-max: 520px; }
 
 #x-reader-panel .x-reader-person {
@@ -563,12 +622,12 @@ html.x-reader-composer-open #layers [data-testid="mask"] {
     animation: x-reader-fade-in .18s ease-out;
 }
 
-html.x-reader-composer-open #layers [role="dialog"][aria-modal="true"] {
+html.x-reader-composer-open #layers :is([role="dialog"][aria-modal="true"], [role="alertdialog"]) {
     animation: x-reader-pop-in .2s cubic-bezier(.2, .8, .2, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    html.x-reader-composer-open #layers :is([data-testid="mask"], [role="dialog"][aria-modal="true"]) { animation: none; }
+    html.x-reader-composer-open #layers :is([data-testid="mask"], [role="dialog"][aria-modal="true"], [role="alertdialog"]) { animation: none; }
 }
 
 html.x-reader-composer-open #react-root :is(main[role="main"], header[role="banner"]),

@@ -11,7 +11,8 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var navItems: [NavItem] = []
     /// The path of the X page shown, for the sidebar's selection.
     @Published private(set) var currentPath: String?
-    /// Someone's profile, opened from another page (a card of a person, a name in a post): back returns from it.
+    /// Someone's profile opened from another page (a card of a person, a name in a post), or X's editor for an
+    /// article opened from the list of articles: back returns from it.
     @Published private(set) var canGoBack = false
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
@@ -663,9 +664,21 @@ final class ReaderModel: NSObject, ObservableObject {
         reply(to: link)
     }
 
-    /// Goes back to the page this one was opened from (see canGoBack).
+    /// Goes back to the page this one was opened from (see canGoBack): from an article's editor, past X's editor
+    /// and its focus mode, which X keeps as pages of their own, to the page before them all (the list of articles).
     func goBack() {
-        if canGoBack { webView.goBack() }
+        guard canGoBack else { return }
+        if let path = webView.url?.path, Self.isArticleEditor(path),
+           let item = webView.backForwardList.backList.last(where: { !Self.isArticleEditor($0.url.path) }) {
+            webView.go(to: item)
+        } else {
+            webView.goBack()
+        }
+    }
+
+    /// X's editor for an article, or its focus mode.
+    private static func isArticleEditor(_ path: String) -> Bool {
+        path.range(of: #"^/compose/articles/edit/\d+(/focus)?/?$"#, options: .regularExpression) != nil
     }
 
     /// X's pages that are not profiles (as timeline.js has them).
@@ -696,7 +709,7 @@ final class ReaderModel: NSObject, ObservableObject {
             return
         }
         currentPath = path
-        canGoBack = webView.canGoBack && isOthersProfile(path)
+        canGoBack = webView.canGoBack && (isOthersProfile(path) || Self.isArticleEditor(path))
         if path.hasPrefix("/notifications") {
             notices.clear()
             active = .notifications

@@ -11,8 +11,11 @@ const xOrigins = ['https://x.com', 'https://www.x.com'];
 // Lists of people: who to follow, and an account's followers and following.
 const peoplePage = path => /^\/i\/connect_people(?:\/|$)/.test(path) ||
     /^\/[A-Za-z0-9_]{1,15}\/(?:followers|following|verified_followers|followers_you_follow)\/?$/.test(path);
-// The list of one's own articles, drafts and published (X's editor, at /compose/articles/edit/…, is left as it is).
+// The list of one's own articles, drafts and published.
 const articlesPage = path => /^\/compose\/articles\/?$/.test(path);
+// X's editor for one of them (not its focus mode, already a page of its own), shown without X's navigation and
+// list of articles beside it: the app's sidebar and its cards of articles stand for them (see timeline.css).
+const articleEditor = path => /^\/compose\/articles\/edit\/\d+\/?$/.test(path);
 // First parts of X's paths that are pages of X's own, not accounts.
 const xPages = new Set(['home', 'explore', 'notifications', 'messages', 'search', 'settings', 'i', 'compose', 'login',
     'logout', 'signup', 'tos', 'privacy', 'jobs', 'hashtag', 'intent', 'share', 'account', 'bookmarks', 'lists',
@@ -304,10 +307,12 @@ function startReader() {
         document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
         document.documentElement.classList.toggle('x-reader-people-page', people);
         document.documentElement.classList.toggle('x-reader-articles-page', articles);
+        document.documentElement.classList.toggle('x-reader-article-editor', enabled && articleEditor(location.pathname));
         const onProfile = profilePage(location.pathname);
         const timeline = notifications || people || articles || onProfile || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
-        const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
+        // X's questions before deleting or unfollowing are alert dialogs, shown over the cards as the others are.
+        const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
         // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
         // which stay in place so the reader returns to the same spot after it closes. X changes the URL
         // before its dialog renders and keeps the dialog briefly after leaving /compose/, so the cards stay
@@ -323,6 +328,16 @@ function startReader() {
         if (menuOpenedAt && !document.querySelector('#layers [role="menu"]') && !dialogs.length &&
             Date.now() - menuOpenedAt > 1000) {
             menuOpenedAt = 0;
+        }
+        if (document.querySelector('#layers [role="alertdialog"]')) {
+            alertOpen = true;
+        } else if (alertOpen) {
+            alertOpen = false;
+            alertClosedAt = Date.now();
+        }
+        if (alertClosedAt && Date.now() - alertClosedAt < 800 && document.querySelector('#layers [role="menu"]')) {
+            alertClosedAt = 0;
+            document.querySelector('main [aria-haspopup="menu"][aria-expanded="true"]')?.click();
         }
         const overlay = composerOverlay || (menuOpenedAt > 0 && timeline);
         // A menu or question that never came (or closed without changing the page) is let go of on time, not at
@@ -559,7 +574,7 @@ function startReader() {
             rethemeCopy(copy, readerTheme);
         }
         const nativeSurface = Array.from(document.querySelectorAll(
-            '[role="dialog"], [role="menu"], [data-testid="Dropdown"]'
+            '[role="dialog"], [role="alertdialog"], [role="menu"], [data-testid="Dropdown"]'
         )).some(element => !panel.contains(element) && element.getClientRects().length > 0 &&
             !(sidebarMenu && (element.contains(sidebarMenu) || sidebarMenu.contains(element))));
         const waitLeft = 10000 - (Date.now() - timelineStarted);
@@ -1384,6 +1399,11 @@ function articleTeaser(copy, id) {
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
 let menuCheck = 0;
+// When X's last question (delete this article?) went away: X opens its menu again when the question is cancelled
+// by a click, as on its site, where the menu is beside its list. Here the list is hidden and the menu would float
+// on its own, so the question is the end of it, as cancelling with Escape already is.
+let alertOpen = false;
+let alertClosedAt = 0;
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 
@@ -1822,14 +1842,31 @@ function displayArticle(card, article) {
 }
 
 // The first card of the articles: a new article, with X's own button (X's editor then opens within the page).
+// X makes a draft at once, so the card shows it is at work and takes no second click until X's editor is there
+// (or, if X did nothing, for a few seconds): a click more would make another, empty draft.
 function makeNewArticleCard() {
-    const card = makeWebCard('x-reader-article x-reader-article-new', 'button', () => {
-        const button = document.querySelector('main [aria-label="create"], main [data-testid="empty_state_button_text"]');
-        (button?.closest('button, [role="button"], a') || button)?.click();
-    });
     const label = L('撰写新文章', 'Write a new article');
+    const card = makeWebCard('x-reader-article x-reader-article-new', 'button', () => {
+        if (card.dataset.pending) return;
+        const button = document.querySelector('main [aria-label="create"], main [data-testid="empty_state_button_text"]');
+        const target = button?.closest('button, [role="button"], a') || button;
+        if (!target) return;
+        card.dataset.pending = 'true';
+        card.setAttribute('aria-busy', 'true');
+        labelElement.textContent = L('正在创建…', 'Creating…');
+        const started = Date.now();
+        const settle = () => {
+            if (articlesPage(location.pathname) && Date.now() - started < 8000) return setTimeout(settle, 200);
+            delete card.dataset.pending;
+            card.removeAttribute('aria-busy');
+            labelElement.textContent = label;
+        };
+        target.click();
+        setTimeout(settle, 200);
+    });
     card.setAttribute('aria-label', label);
-    card.append(el('div', 'x-reader-article-plus', '+'), el('div', 'x-reader-article-new-label', label));
+    const labelElement = el('div', 'x-reader-article-new-label', label);
+    card.append(el('div', 'x-reader-article-plus', '+'), labelElement);
     return card;
 }
 
