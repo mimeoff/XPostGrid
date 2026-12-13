@@ -80,6 +80,10 @@ struct NavItem: Identifiable, Equatable {
         return symbols.first { contains($0.0) || path.hasPrefix($0.0) }?.1 ?? "circle"
     }
 
+    /// X's people to follow, added to the sidebar when X's navigation leaves it out.
+    static let whoToFollow = NavItem(label: L("推荐关注", "Who to follow"), path: "/i/connect_people", badge: "",
+                                     profile: false)
+
     /// The sidebar before X's navigation has been read (or when X is not signed in).
     static let fallback: [NavItem] = Destination.allCases.map { destination in
         NavItem(label: destination.title, path: destination.url?.path ?? "", badge: "", profile: destination == .profile)

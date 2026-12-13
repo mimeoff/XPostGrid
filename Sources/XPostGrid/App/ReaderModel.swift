@@ -469,12 +469,20 @@ final class ReaderModel: NSObject, ObservableObject {
             moreItems = labels.filter { $0.count <= 160 }
         case "reader:nav-items":
             guard let items = args.first as? [[String: Any]], items.count <= 30 else { return }
-            navItems = items.compactMap { item in
+            var read = items.compactMap { item -> NavItem? in
                 guard let label = item["label"] as? String, let path = item["path"] as? String,
                       path.hasPrefix("/"), label.count <= 60, path.count <= 200 else { return nil }
                 return NavItem(label: label, path: path, badge: (item["badge"] as? String) ?? "",
                                profile: (item["profile"] as? Bool) ?? false)
             }
+            // X shows its "who to follow" in its navigation only at times: the sidebar always has it, after the
+            // notifications, opening the people to follow as cards.
+            if !read.isEmpty, !read.contains(where: { $0.path == NavItem.whoToFollow.path }) {
+                let after = read.firstIndex { $0.path == "/notifications" }
+                    ?? read.firstIndex { $0.path == "/explore" } ?? 0
+                read.insert(NavItem.whoToFollow, at: min(after + 1, read.count))
+            }
+            navItems = read
             notificationCountChanged()
         case "reader:nav-load":
             guard let path = args.first as? String, path.hasPrefix("/"), !path.hasPrefix("//"),
