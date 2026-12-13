@@ -1339,7 +1339,6 @@ function articleTeaser(copy, id) {
 
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
-// When a reply was asked for from a card, until X's composer is open; 0 otherwise.
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 

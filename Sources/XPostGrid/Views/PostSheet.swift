@@ -63,7 +63,7 @@ struct PostSheet: View {
                 if request.reply { Color.clear.glassEffect(.regular, in: .rect) } else { Color(nsColor: .windowBackgroundColor) }
             }
             .onAppear {
-                if request.reply { page.openReply(request.url, onFailure: onFailure) } else { page.load(request.url, onFailure: onFailure) }
+                if request.reply { page.openReply(request.url) } else { page.load(request.url, onFailure: onFailure) }
                 // Escape closes the sheet even while the web page has keyboard focus.
                 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     if event.keyCode == 53 {
@@ -81,9 +81,6 @@ struct PostSheet: View {
             }
     }
 
-    /// The reply page keeps the replies before this one in its history: there, back closes.
-    private var canGoBack: Bool { page.canGoBack && !request.reply }
-
     private var header: some View {
         GlassEffectContainer(spacing: 8) {
             if request.reply { replyHeader } else { postHeader }
@@ -94,21 +91,10 @@ struct PostSheet: View {
     /// Drafts and Reply buttons are on its tool bar's row (see `replyButtons`).
     private var replyHeader: some View {
         HStack(spacing: 10) {
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            .keyboardShortcut(.cancelAction)
-            .help(L("关闭（Esc）", "Close (Esc)"))
-
+            closeButton
             Text(page.title)
                 .font(.headline)
                 .lineLimit(1)
-
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14)
@@ -139,51 +125,41 @@ struct PostSheet: View {
     }
 
     private var postHeader: some View {
-            HStack(spacing: 10) {
-                Button {
-                    if canGoBack { page.webView.goBack() } else { close() }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .help(canGoBack ? L("返回", "Back") : L("关闭", "Close"))
-
-                Text(page.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                    .animation(.smooth(duration: 0.2), value: page.title)
-
-                Spacer(minLength: 8)
-
-                Button {
-                    if let url = page.webView.url { NSWorkspace.shared.open(url) }
-                } label: {
-                    Image(systemName: "safari")
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .help(L("在浏览器中打开", "Open in Browser"))
-
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .keyboardShortcut(.cancelAction)
-                .help(L("关闭（Esc）", "Close (Esc)"))
+        HStack(spacing: 10) {
+            roundButton("chevron.left", help: page.canGoBack ? L("返回", "Back") : L("关闭", "Close")) {
+                if page.canGoBack { page.webView.goBack() } else { close() }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            Text(page.title)
+                .font(.headline)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.smooth(duration: 0.2), value: page.title)
+            Spacer(minLength: 8)
+            roundButton("safari", weight: .regular, help: L("在浏览器中打开", "Open in Browser")) {
+                if let url = page.webView.url { NSWorkspace.shared.open(url) }
+            }
+            closeButton
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var closeButton: some View {
+        roundButton("xmark", help: L("关闭（Esc）", "Close (Esc)"), action: close)
+            .keyboardShortcut(.cancelAction)
+    }
+
+    private func roundButton(_ symbol: String, weight: Font.Weight = .semibold, help: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(weight))
+                .frame(width: 18, height: 18)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        .help(help)
     }
 }
 
@@ -198,12 +174,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var contentHeight: CGFloat?
     /// The reply page could not show X's composer, even loaded again.
     @Published private(set) var failed = false
-    /// The reply page (see `init(replies:)`): shown only once X's composer is there.
-    private let replies: Bool
-    private var watchdog: Task<Void, Never>?
-    private var asked: URL?
-
-    /// X's composer's top bar, hidden for the sheet's header to show its buttons: nil when there is no composer.
+    /// X's composer's buttons, shown by the sheet on its tool bar's row: nil when there is no composer.
     @Published private(set) var composer: ComposerBar?
 
     struct ComposerBar: Equatable {
@@ -230,9 +201,28 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         let selector = action == .send ? "[data-testid=\"tweetButton\"]" : "[data-x-reader-drafts]"
         webView.evaluateJavaScript("document.querySelector('\(selector)')?.click(); 0", in: nil, in: readerWorld)
     }
+
+    /// For the reply page: called once X has made the reply (see `replyWatchScript`).
+    var onReplySent: () -> Void = {}
+
     let webView: WKWebView
+    /// The page kept for replies (see `init(replies:)`).
+    private let replies: Bool
     private var onFailure: () -> Void = {}
     private var observations: [NSKeyValueObservation] = []
+
+    // The reply page's state (see `openReply`).
+    /// The reply the sheet asked for.
+    private var asked: URL?
+    /// Whether the sheet shows the page.
+    private var inSheet = false
+    /// X has shown a composer since the page was last loaded, so it can be taken to another without loading again.
+    private var started = false
+    /// The reply the page shows, ready, having been taken there before the sheet asked (see `prepareReply`).
+    private var prepared: URL?
+    /// The last switch asked for; switches run one after another.
+    private var switching: (url: URL, task: Task<Bool, Never>)?
+    private var watchdog: Task<Void, Never>?
 
     /// X's own top bar ("← 帖子", over an article "← 预览") is hidden because the sheet header replaces it.
     private static let css = resourceText("embedded-content", "css") + """
@@ -258,9 +248,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     html:has([data-x-reader-composer-bar]) [data-testid="toolBar"] { padding-right: 168px !important; }
     """
 
-    /// Says when the page is worth showing: the post (on the reply page X's composer, for an article its text) is there and the page has
-    /// stopped changing for a moment, as X first renders an empty composer and fills in the post replied to after.
-    /// It gives up waiting after eight seconds and lets the page show as it is.
+    /// Says when the page is worth showing: the post (for an article its text, for a composer the composer) is there
+    /// and the page has stopped changing for a moment. It gives up waiting after eight seconds and lets the page show
+    /// as it is; the reply page waits for X's composer instead (see `composerScript`).
     private static let readyScript = """
     (() => {
         if (!['x.com', 'www.x.com'].includes(location.hostname)) return;
@@ -283,9 +273,6 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         check();
     })();
     """
-
-    /// For the reply page: called once X has made the reply (see `replyWatchScript`).
-    var onReplySent: () -> Void = {}
 
     /// Notes X's answer to a reply or post being made (its CreateTweet request, by fetch or XMLHttpRequest) and
     /// tells the app when X made it.
@@ -328,7 +315,6 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     })();
     """#
 
-    /// `replies`: the page kept for replies, which tells when X has made one.
     /// Hides X's composer's top bar (back, Drafts, Reply) for the sheet's header, and tells the app what its
     /// buttons say and how tall the composer is, down to its tool bar, whenever that changes (lines written, a picture
     /// added). The bar is the outermost element around X's send button that does not hold the text.
@@ -408,6 +394,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     })();
     """
 
+    /// `replies`: the page kept for replies, which waits for X's composer and tells when X has made a reply.
     init(replies: Bool = false) {
         self.replies = replies
         let controller = WKUserContentController()
@@ -415,10 +402,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
             controller.addUserScript(WKUserScript(source: Self.replyWatchScript, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: .page))
         }
-        controller.addUserScript(WKUserScript(source: styleScript(Self.css, id: "x-reader-embedded"),
-                                              injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: readerWorld))
-        controller.addUserScript(WKUserScript(source: Self.readyScript, injectionTime: .atDocumentEnd,
-                                              forMainFrameOnly: true, in: readerWorld))
+        for source in [styleScript(Self.css, id: "x-reader-embedded"), Self.readyScript, Self.composerScript] {
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+                                                  in: readerWorld))
+        }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController = controller
@@ -431,38 +418,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         // No white page before X paints its own background.
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
-        // The reply page waits for X's composer instead (see `composerScript`): after eight seconds the ready script
-        // shows the page as it is, which for the reply page was X stuck on its start screen.
-        controller.add(ReadyHandler { [weak self] in
-            guard let self else { return }
-            self.started = true
-            if !self.replies || (self.inSheet && self.composer != nil && self.webView.url == self.asked) { self.ready = true }
-        }, contentWorld: readerWorld, name: "postReady")
-        controller.addUserScript(WKUserScript(source: Self.composerScript, injectionTime: .atDocumentEnd,
-                                              forMainFrameOnly: true, in: readerWorld))
-        controller.add(ComposerHandler { [weak self] state in
-            guard let self else { return }
-            if let height = state["height"] as? Double, height > 0, height < 5000 { contentHeight = CGFloat(height) }
-            if let send = state["send"] as? String {
-                let drafts = state["drafts"] as? String ?? ""
-                let row = (state["row"] as? [String: Double]).flatMap { row -> ComposerBar.Row? in
-                    guard let top = row["top"], let height = row["height"], let trailing = row["trailing"], height > 0 else { return nil }
-                    return ComposerBar.Row(top: top, height: height, trailing: trailing)
-                }
-                composer = ComposerBar(send: send.isEmpty ? L("回复", "Reply") : send, canSend: state["canSend"] as? Bool ?? false,
-                                       drafts: drafts.isEmpty ? nil : drafts, row: row)
-                // A reply's composer is shown once the post replied to is there too.
-                if replies, inSheet, !ready, webView.url == asked,
-                   state["replying"] as? Bool == true || webView.url?.query?.contains("in_reply_to") != true {
-                    ready = true
-                    failed = false
-                }
-            } else {
-                composer = nil
-            }
-        }, contentWorld: readerWorld, name: "postComposer")
+        controller.add(MessageHandler { [weak self] _ in self?.pageReady() }, contentWorld: readerWorld, name: "postReady")
+        controller.add(MessageHandler { [weak self] body in self?.composerChanged(body as? [String: Any] ?? [:]) },
+                       contentWorld: readerWorld, name: "postComposer")
         if replies {
-            controller.add(ReadyHandler { [weak self] in self?.onReplySent() }, contentWorld: .page, name: "xpgReplySent")
+            controller.add(MessageHandler { [weak self] _ in self?.onReplySent() }, contentWorld: .page, name: "xpgReplySent")
         }
         observations = [
             webView.observe(\.canGoBack) { [weak self] webView, _ in
@@ -474,15 +434,47 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         ]
     }
 
+    private func pageReady() {
+        if !replies { ready = true } else if inSheet, composer != nil, webView.url == asked { ready = true }
+    }
+
+    private func composerChanged(_ state: [String: Any]) {
+        if let height = state["height"] as? Double, height > 0, height < 5000 { contentHeight = CGFloat(height) }
+        guard let send = state["send"] as? String else {
+            composer = nil
+            return
+        }
+        let drafts = state["drafts"] as? String ?? ""
+        let row = (state["row"] as? [String: Double]).flatMap { row -> ComposerBar.Row? in
+            guard let top = row["top"], let height = row["height"], let trailing = row["trailing"], height > 0 else { return nil }
+            return ComposerBar.Row(top: top, height: height, trailing: trailing)
+        }
+        composer = ComposerBar(send: send.isEmpty ? L("回复", "Reply") : send, canSend: state["canSend"] as? Bool ?? false,
+                               drafts: drafts.isEmpty ? nil : drafts, row: row)
+        started = true
+        // A reply's composer is shown once the post replied to is there too.
+        if replies, inSheet, !ready, webView.url == asked,
+           state["replying"] as? Bool == true || webView.url?.query?.contains("in_reply_to") != true {
+            ready = true
+            failed = false
+        }
+    }
+
     func load(_ url: URL, onFailure: @escaping () -> Void) {
         self.onFailure = onFailure
+        if replies { watch(url) }
         guard webView.url != url else { return }
+        loadPage(url)
+    }
+
+    /// Loads X in the page, which starts it again: what was known about the page before goes.
+    private func loadPage(_ url: URL, fresh: Bool = false) {
         ready = false
         started = false
+        prepared = nil
         contentHeight = nil
         composer = nil
-        webView.load(URLRequest(url: url))
-        if replies { watch(url) }
+        webView.load(URLRequest(url: url, cachePolicy: fresh ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy))
     }
 
     /// X sometimes stays on its start screen: if its composer is not there after seven seconds the page is loaded
@@ -494,8 +486,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         watchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(7))
             guard let self, !Task.isCancelled, !self.ready else { return }
-            self.started = false
-            self.webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            self.loadPage(url, fresh: true)
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, !self.ready else { return }
             self.failed = true
@@ -505,25 +496,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     /// Loads the reply asked for again, after it failed.
     func retry() {
         guard let asked else { return }
-        ready = false
-        failed = false
-        started = false
-        webView.load(URLRequest(url: asked, cachePolicy: .reloadIgnoringLocalCacheData))
+        loadPage(asked, fresh: true)
         watch(asked)
     }
 
     static let restingPage = URL(string: "https://x.com/intent/post")!
 
-    /// The reply the page shows, ready, having been taken there before the sheet asked (see `prepareReply`).
-    private var prepared: URL?
-    /// The last switch asked for; switches run one after another.
-    private var switching: (url: URL, task: Task<Bool, Never>)?
-    /// Whether the sheet shows the page.
-    private var inSheet = false
-
-    /// X has shown a composer since the page was last loaded (its ready message), so X is started in it and can be
-    /// taken to another composer without loading again.
-    private var started = false
     private var canSwitch: Bool { switching != nil || (started && !webView.isLoading) }
 
     /// Takes X to `url`'s composer through its own history (see `switchScript`), after any switch before it; says
@@ -556,28 +534,23 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     /// Opens X's reply composer in the reply page: at once if it was prepared, else through X's history, which takes
     /// about a second rather than the two of loading X again; if X does not follow, or is not started, the page is
     /// loaded.
-    func openReply(_ url: URL, onFailure: @escaping () -> Void) {
-        self.onFailure = onFailure
+    func openReply(_ url: URL) {
         inSheet = true
         failed = false
         asked = url
-        if prepared == url, switching == nil {
+        if prepared == url, switching == nil, webView.url == url, composer != nil {
             ready = true
             return
         }
         ready = false
-        guard canSwitch else { return load(url, onFailure: onFailure) }
+        guard canSwitch else { return load(url, onFailure: {}) }
         watch(url)
         let task = switchTo(url)
         Task {
             let done = await task.value
-            guard inSheet, asked == url, !ready else { return }
-            if done {
-                ready = true
-            } else {
-                started = false
-                webView.load(URLRequest(url: url))
-            }
+            // The watchdog may have loaded the page meanwhile, which also ends the switch.
+            guard inSheet, asked == url, !ready, done || !webView.isLoading else { return }
+            if done { ready = true } else { loadPage(url) }
         }
     }
 
@@ -589,19 +562,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         failed = false
         ready = false
         asked = nil
-        guard canSwitch else {
-            contentHeight = nil
-            composer = nil
-            started = false
-            webView.load(URLRequest(url: Self.restingPage))
-            return
-        }
+        guard canSwitch else { return loadPage(Self.restingPage) }
         let task = switchTo(Self.restingPage, clear: true)
         Task {
-            if await task.value == false, !inSheet {
-                started = false
-                webView.load(URLRequest(url: Self.restingPage))
-            }
+            if await task.value == false, !inSheet { loadPage(Self.restingPage) }
         }
     }
 
@@ -660,6 +624,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+        // The reply page loads out of sight too (resting, warming up): it says so only in its sheet, with Try Again.
+        if replies {
+            if inSheet { failed = true }
+            return
+        }
         ready = true
         onFailure()
     }
@@ -690,23 +659,13 @@ struct FreshPostSheet: View {
     }
 }
 
-/// Passes what the composer script reports on, as ReadyHandler does its "ready".
-private final class ComposerHandler: NSObject, WKScriptMessageHandler {
-    let action: @MainActor ([String: Any]) -> Void
-    init(_ action: @escaping @MainActor ([String: Any]) -> Void) { self.action = action }
+/// Passes a page's message on without the content controller keeping the page alive.
+private final class MessageHandler: NSObject, WKScriptMessageHandler {
+    let action: @MainActor (Any) -> Void
+    init(_ action: @escaping @MainActor (Any) -> Void) { self.action = action }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        let state = message.body as? [String: Any] ?? [:]
-        MainActor.assumeIsolated { action(state) }
-    }
-}
-
-/// Passes the page's "ready" message on without the content controller keeping the page alive.
-private final class ReadyHandler: NSObject, WKScriptMessageHandler {
-    let action: @MainActor () -> Void
-    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        MainActor.assumeIsolated { action() }
+        let body = message.body
+        MainActor.assumeIsolated { action(body) }
     }
 }
