@@ -30,8 +30,9 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 
 **Native interface (macOS 26 Liquid Glass)**
 - The toolbar, the topic buttons and the video controls use Liquid Glass. Each card's surface (a soft fill, a rim brighter where the light comes from, and a shadow) is drawn once per appearance and stretched to every card, so it costs nothing while scrolling. The card under the pointer turns into live Liquid Glass.
-- Clicking Reply dims the cards at once while X opens its composer. If X has since dropped the post from its page, X's reply page for it opens in a sheet instead of the post.
-- A post or reply sheet shows a spinner while X loads, then fades in once the post or composer is ready, without X's white page, logo and half-built screens.
+- Reply opens X's own reply composer (pictures, GIFs, polls, emoji, scheduling, drafts) in a Liquid Glass sheet over the cards, which stay as they are. The sheet is as tall as the composer and grows as you write; the reply being written is set apart from the post replied to, and Drafts and Reply sit at the end of X's tool bar. The sheet closes by itself once X has made the reply.
+- The composer runs in an X page of its own that stays started: resting on an empty composer, it is taken to the post's reply through X's own history, in about a second, and while the pointer is on a card's Reply button it gets that reply ready, so the click shows it at once. When the sheet closes, what was written is cleared. If X stays on its start screen, the page is loaded again, and then offers to try again.
+- A post sheet shows a spinner while X loads, then fades in once the post is ready, without X's white page, logo and half-built screens.
 - The topic bar at the top mirrors X's "For you" / "Following" tabs and topics, and scrolls sideways when they do not all fit.
 - The toolbar hides while you scroll down and comes back when you scroll up. The sidebar stays while it is shown, and the cards start beside it rather than under it.
 - Light, dark and follow-the-system appearances.
@@ -114,7 +115,7 @@ build.sh                  Build script
 2. The injected `timeline.js` reads the posts on X's timeline (author, text, images, video, links, quoted posts and counts) and hands them to the app as card data.
    It sends only the cards that are new or have changed, numbered so the app can ask for everything again if one is missed. The app keeps the posts in its own archive.
 3. The app draws each card with SwiftUI inside an AppKit collection view, placed by its own masonry layout. Each card's height is measured once for its content and the column width. Changes to cards already on screen wait until scrolling stops. Near the end of the cards the app tells the page to scroll further, so X loads the next page.
-4. Liking, replying, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website.
+4. Liking, opening a menu and other actions on a card are passed on to the matching button on the hidden X page, so they behave exactly as they do on the X website. A reply is written in X's own composer, in a page kept for it (see above).
 5. The page also reads X's left navigation and sends it to the app for the sidebar. A sidebar item clicks the matching link on X's page; a page X has no link for is reached through X's router.
 6. When X's unread notification count goes up (X checks about every 30 seconds), the app loads X's notifications page in a second web view that is never shown, reads the newest notifications and lets the page go. X marks everything read when that page opens; in this web view that request is blocked, so the unread count stays as it was.
 

@@ -565,21 +565,6 @@ html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #react
     background: transparent !important;
 }
 
-/* From the click on a reply button until X's composer (and its backdrop) has rendered, a backdrop like X's. */
-html.x-reader-native.x-reader-composer-pending body::after {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 12;
-    pointer-events: none;
-    background: rgba(0, 0, 0, .4);
-    animation: x-reader-fade-in .12s ease-out;
-}
-
-:root[data-reader-theme="dark"].x-reader-native.x-reader-composer-pending body::after {
-    background: rgba(91, 112, 131, .4);
-}
-
 html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #x-reader-panel {
     /* Not visibility: hidden, which would empty the text the native cards are refreshed from. */
     opacity: 0;

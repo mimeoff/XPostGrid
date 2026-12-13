@@ -66,12 +66,21 @@ struct ActionButton: View {
             run(at: NSApp.currentEvent.map { model.webView.convert($0.locationInWindow, from: nil) })
         }
         .accessibilityAction { run(at: nil) }
+        // X's reply composer is got ready while the pointer is on the button, so the click shows it at once.
+        .onHover { inside in
+            if inside, action == "reply" { model.prepareReply(to: post.path) }
+        }
         .onChange(of: state?.active) { pending = nil }
         .accessibilityLabel(label)
         .help(label)
     }
 
     private func run(at point: CGPoint?) {
+        // X's reply composer opens in a sheet of its own (see ReaderModel.replyPage).
+        if action == "reply" {
+            model.reply(to: post.path)
+            return
+        }
         let active = pending ?? post.actions[action]?.active ?? false
         if switches {
             let target = !active

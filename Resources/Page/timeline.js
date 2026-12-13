@@ -324,18 +324,9 @@ function startReader() {
             Date.now() - menuOpenedAt > 1000) {
             menuOpenedAt = 0;
         }
-        // A reply asked for from a card counts as open from the click on, until X's composer takes over (or does not
-        // come at all), so the app can show it at once instead of after X has routed and rendered it.
-        if (composerRequestedAt && (Date.now() - composerRequestedAt > 2500 ||
-            (composerOverlay && document.querySelector('#layers [data-testid="mask"]')))) {
-            composerRequestedAt = 0;
-        }
-        const overlay = composerOverlay || composerRequestedAt > 0 || (menuOpenedAt > 0 && timeline);
+        const overlay = composerOverlay || (menuOpenedAt > 0 && timeline);
         document.documentElement.classList.toggle('x-reader-composer-open', overlay);
         if (!overlay) pauseCoveredVideos();
-        // Until X's own backdrop is there, the page dims the cards itself, so the click shows at once.
-        document.documentElement.classList.toggle('x-reader-composer-pending', overlay && !menuOpenedAt &&
-            !document.querySelector('#layers [data-testid="mask"]'));
         if (overlay) {
             finishLoading();
             panel.hidden = false;
@@ -702,23 +693,6 @@ function startReader() {
         lastPayload = '';
         publishNative();
     });
-
-    // Called by a card when its reply button is used. The page turns transparent and dims the cards, and once
-    // that has been painted the app is told and `then` goes on to X's button: X then keeps the page busy for a
-    // moment while it routes and renders its composer, and the dimmed page shows the click meanwhile. Called
-    // with false when the card opens the post instead.
-    requestComposer = (on = true, then = () => {}) => {
-        composerRequestedAt = on ? Date.now() : 0;
-        if (!on) return scheduleSync();
-        document.documentElement.classList.add('x-reader-composer-open', 'x-reader-composer-pending');
-        requestAnimationFrame(() => setTimeout(() => {
-            clearTimeout(publishTimer);
-            publishTimer = undefined;
-            publishNative();
-            setTimeout(scheduleSync, 2600);
-            then();
-        }, 0));
-    };
 
     // While the native cards cover the page, X's own videos are not seen, yet X plays the ones in its view (muted,
     // on its own). Each such video is paused as it starts: decoding it, and its time counting up under it, had the
@@ -1366,8 +1340,6 @@ function articleTeaser(copy, id) {
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
 // When a reply was asked for from a card, until X's composer is open; 0 otherwise.
-let composerRequestedAt = 0;
-let requestComposer = () => {};
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 
@@ -1490,16 +1462,11 @@ function makeCard(entry) {
         const control = event.target.closest('[data-x-reader-action]');
         const anchor = nativeAnchor || control;
         const action = control?.dataset.xReaderAction;
-        const openPost = () => {
-            // A reply to a post X no longer shows (it refreshed the timeline since, while the app keeps the cards)
-            // opens X's reply composer for the post in the app's sheet, rather than the post.
-            if (action === 'reply') {
-                requestComposer(false);
-                return bridge.send('reader:reply-post', path);
-            }
-            bridge.send('reader:open-post', path);
-        };
+        const openPost = () => bridge.send('reader:open-post', path);
         if (!action) return openPost();
+        // X's reply composer opens in a sheet of the app's, in a page kept for it (see ReaderModel.replyPage), rather
+        // than over the cards in this page, which had X route and render it while the cards were faded out.
+        if (action === 'reply') return bridge.send('reader:reply', path);
 
         // X fills in a post's buttons in steps (the bookmark one comes a moment after the rest when it renders a
         // post again), so wait for this one before falling back to opening the post.
@@ -1523,15 +1490,6 @@ function makeCard(entry) {
                 placeMenu(anchor);
             }
         };
-        // X takes a moment to route to its composer and render it (longer if the post must be found first).
-        if (action === 'reply' && !event.xReaderComposer) {
-            requestComposer(true, () => {
-                const again = new MouseEvent('click', event);
-                again.xReaderComposer = true;
-                control.dispatchEvent(again);
-            });
-            return;
-        }
         const source = member.source.deref();
         if (source?.isConnected && postPath(source) === path) return run(source);
         // X only keeps posts near its scroll position. The page follows the cards being read (see
@@ -1548,8 +1506,7 @@ function makeCard(entry) {
                 member.source = new WeakRef(article);
                 return run(article);
             }
-            // A reply has somewhere else to go, so it does not wait long (the cards are dimmed meanwhile).
-            if (Date.now() - started > (action === 'reply' ? 2500 : 8000)) return openPost();
+            if (Date.now() - started > 8000) return openPost();
             if (Date.now() - lastJump > 1500) {
                 window.scrollTo({ top: Math.max(0, member.pageY - window.innerHeight / 2), behavior: 'instant' });
                 lastJump = Date.now();

@@ -112,4 +112,6 @@ struct Topic: Identifiable, Equatable {
 struct PostRequest: Identifiable {
     let id: String
     let url: URL
+    /// X's reply composer, shown in the reply page kept ready (see ReaderModel.replyPage).
+    var reply = false
 }

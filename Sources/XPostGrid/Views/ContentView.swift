@@ -14,6 +14,7 @@ struct ContentView: View {
     @ObservedObject var model: ReaderModel
     @Binding var theme: Theme
     @State private var detailWidth: CGFloat = 1200
+    @State private var detailHeight: CGFloat = 900
 
     /// The topic bar gets what the detail column has left after the title and the trailing buttons.
     private var topicBarWidth: CGFloat {
@@ -46,7 +47,10 @@ struct ContentView: View {
             }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    detailWidth = $0.width
+                    detailHeight = $0.height
+                }
                 .navigationTitle("XPostGrid")
                 .navigationSubtitle(model.status)
                 .toolbar { toolbar }
@@ -55,7 +59,12 @@ struct ContentView: View {
                                    for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in
-            PostSheet(request: request, onFailure: model.postFailed) { model.post = nil }
+            if request.reply {
+                PostSheet(request: request, page: model.replyPage, maxHeight: detailHeight - 40,
+                          onFailure: model.postFailed) { model.post = nil }
+            } else {
+                FreshPostSheet(request: request, maxHeight: detailHeight - 40, onFailure: model.postFailed) { model.post = nil }
+            }
         }
         // Offers the system download of a translation language pack the first time one is needed.
         .translationTask(model.translationDownload) { [model] session in

@@ -10,6 +10,8 @@ enum DebugProbe {
     private static var timer: Timer?
 
     private static var frames: FrameMonitor?
+    /// The reply page, for scripts that start with //reply (run in its page world).
+    static var replyPage: (() -> WKWebView?)?
 
     static func start(feed: WKWebView) {
         guard let directory = ProcessInfo.processInfo.environment["XPOSTGRID_PROBE_DIR"] else { return }
@@ -21,8 +23,10 @@ enum DebugProbe {
             MainActor.assumeIsolated {
                 guard let script = try? String(contentsOf: input, encoding: .utf8) else { return }
                 try? FileManager.default.removeItem(at: input)
-                let world = script.hasPrefix("//page") ? WKContentWorld.page : readerWorld
-                feed.callAsyncJavaScript(script, arguments: [:], in: nil, in: world) { result in
+                let reply = script.hasPrefix("//reply")
+                let world = script.hasPrefix("//page") || reply ? WKContentWorld.page : readerWorld
+                guard let target = reply ? replyPage?() : feed else { return }
+                target.callAsyncJavaScript(script, arguments: [:], in: nil, in: world) { result in
                     let text: String
                     switch result {
                     case .success(let value): text = "\(value)"

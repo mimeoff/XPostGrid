@@ -99,10 +99,13 @@ struct LoadingSpinner: View {
             Circle()
                 .trim(from: 0, to: 0.25)
                 .stroke(blue, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 270 : -90))
+                // Only the turn repeats: an animation on the whole spinner also took up whatever moved it in the
+                // same moment (a sheet sizing itself as it opens), and sent it back and forth for good.
+                .animation(.linear(duration: 0.75).repeatForever(autoreverses: false)) { content in
+                    content.rotationEffect(.degrees(turning ? 270 : -90))
+                }
         }
         .frame(width: size, height: size)
-        .animation(.linear(duration: 0.75).repeatForever(autoreverses: false), value: turning)
         .onAppear { turning = true }
     }
 }

@@ -15,6 +15,13 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
     @Published var post: PostRequest?
+    /// X's reply composer, in a page of its own that is kept: a reply opens in it in a sheet over the cards, at
+    /// once, and X's page under the cards is left as it is. Started a little after launch.
+    private(set) lazy var replyPage: PostPage = {
+        let page = PostPage(replies: true)
+        page.onReplySent = { [weak self] in self?.replySent() }
+        return page
+    }()
     /// Set while the system should offer a translation language pack download.
     @Published var translationDownload: TranslationSession.Configuration?
     @Published var sidebarVisible: Bool {
@@ -144,8 +151,10 @@ final class ReaderModel: NSObject, ObservableObject {
             try? await Task.sleep(for: .seconds(20))
             self?.startingUp = false
         }
+        warmReplyPage()
         #if DEBUG_PROBE
         DebugProbe.start(feed: webView)
+        DebugProbe.replyPage = { [weak self] in self?.replyPage.webView }
         #endif
     }
 
@@ -298,6 +307,51 @@ final class ReaderModel: NSObject, ObservableObject {
         send("reader:native-action", args)
     }
 
+    /// Opens X's reply composer for a card's post, in the reply page's sheet.
+    func reply(to path: String) {
+        guard post == nil, let url = Self.replyURL(path) else { return }
+        post = PostRequest(id: path + "/reply", url: url, reply: true)
+    }
+
+    /// The pointer is on a card's reply button: the reply page gets that reply ready out of sight.
+    func prepareReply(to path: String) {
+        guard post == nil, let url = Self.replyURL(path) else { return }
+        replyPage.prepareReply(url)
+    }
+
+    private static func replyURL(_ path: String) -> URL? {
+        guard isPostPath(path), let id = path.split(separator: "/").last else { return nil }
+        return URL(string: "https://x.com/intent/post?in_reply_to=\(id)")
+    }
+
+    /// X made the reply: its sheet closes.
+    private func replySent() {
+        guard post?.reply == true else { return }
+        post = nil
+        flashStatus(L("回复已发出", "Reply sent"))
+    }
+
+    /// Starts X in the reply page, out of sight, so the first reply does not wait for it.
+    private func warmReplyPage() {
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if post?.reply != true, replyPage.webView.url == nil { replyPage.reset() }
+        }
+    }
+
+    private var statusFlash: Task<Void, Never>?
+
+    /// A status that goes away after a few seconds, unless another took its place.
+    private func flashStatus(_ text: String) {
+        status = text
+        statusFlash?.cancel()
+        statusFlash = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, status == text else { return }
+            status = ""
+        }
+    }
+
     /// A control on the profile card, passed on to X's own (see reader:profile-action in timeline.js).
     func profileAction(_ action: String) {
         send("reader:profile-action", [action])
@@ -413,12 +467,9 @@ final class ReaderModel: NSObject, ObservableObject {
                 status = L("X 网页启动超时，正在重新加载…", "X took too long to start; reloading…")
                 webView.reloadFromOrigin()
             }
-        case "reader:reply-post":
-            // X's composer for a reply to the post, on a page of its own: the post may be gone from X's timeline.
-            guard let path = args.first as? String, post == nil, Self.isPostPath(path),
-                  let id = path.split(separator: "/").last,
-                  let url = URL(string: "https://x.com/intent/post?in_reply_to=\(id)") else { return }
-            post = PostRequest(id: path + "/reply", url: url)
+        case "reader:reply":
+            // A web card's reply button.
+            if let path = args.first as? String { reply(to: path) }
         case "reader:open-post":
             if let path = args.first as? String { openPost(path) }
         case "reader:open-link":
