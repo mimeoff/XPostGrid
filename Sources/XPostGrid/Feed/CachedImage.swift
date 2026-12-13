@@ -45,7 +45,9 @@ final class ImagePipeline {
     private var loading: [URL: Task<NSImage?, Never>] = [:]
 
     private init() {
-        cache.totalCostLimit = 256 * 1024 * 1024
+        // Decoded pictures for about the screens around the one in view; ones scrolled far away are loaded again
+        // (from the URL cache) when they come back.
+        cache.totalCostLimit = 128 * 1024 * 1024
     }
 
     func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }

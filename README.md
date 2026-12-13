@@ -23,7 +23,7 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - A masonry grid whose column count follows the window width: one column in a narrow window, up to six in a wide one, centred once the window is wider than that.
 - Consecutive posts in a thread are shown together in one card.
 - Images, videos, GIFs, link previews and quoted posts appear right in the card.
-- More posts load automatically as you scroll down. Images load only when their card comes on screen and are kept in a memory cache.
+- More posts load automatically as you scroll down, starting about three screens before the end, and keep up with fast scrolling: they are read from X's page as fast as X sends them, in X's order, without skipping any X has fetched. Images load only when their card comes on screen and are kept in a memory cache of limited size; cards scrolled far away let go of their views and pictures.
 - Smooth scrolling through long timelines: the cards scroll in an AppKit collection view, and each card is laid out and drawn once rather than on every frame.
 - The app keeps the posts you have scrolled past (up to 3,000), while the hidden X page keeps only about 100. A button on a post far up the timeline still works: the app brings the post back on the X page first.
 - While the first posts load, a spinner like X's turns at the top of the feed; then the cards fade in.

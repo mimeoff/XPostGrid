@@ -71,8 +71,10 @@ function startReader() {
     // With native cards the app keeps every post it was sent, so the hidden web cards are capped: the oldest ones
     // that X no longer shows and the app is not showing are removed. Their positions on X's page are kept, to bring
     // them back when they are scrolled to again or one of their buttons is used.
-    const maxNativeCards = 100;
+    const maxNativeCards = 60;
     const evicted = new Map(); // post path -> its position on X's page
+    // The bottom of the lowest post copied on this timeline, on X's page: loading more goes on from there.
+    let copiedBottom = 0;
     let nativeShown = new Set(); // post paths on screen in the app
     // Changes whenever the cards start over, so the app drops the posts it kept from before.
     let feedSession = '';
@@ -427,6 +429,7 @@ function startReader() {
             cards.clear();
             postGroups.clear();
             evicted.clear();
+            copiedBottom = 0;
             cardsAdded = 0;
             newFeedSession();
             autoFillCount = -1;
@@ -474,7 +477,9 @@ function startReader() {
                 }
                 item.links = threadLinks(node);
                 // Where the post sits on X's page, to bring it back after X unloads it.
-                item.pageY = node.getBoundingClientRect().top + window.scrollY;
+                const bounds = node.getBoundingClientRect();
+                item.pageY = bounds.top + window.scrollY;
+                copiedBottom = Math.max(copiedBottom, bounds.bottom + window.scrollY);
                 const member = postGroups.get(key)?.members.find(candidate => candidate.path === key);
                 if (!member || member.source.deref() !== node || dirtyCards.has(node)) {
                     item.read = readSource(node, sourceTheme, false);
@@ -944,33 +949,49 @@ function startReader() {
         }
 
         const before = window.scrollY;
-        // X still fetches posts in response to scrolling its original timeline.
-        window.scrollBy({ top: Math.max(window.innerHeight * 0.85, 400), behavior: 'instant' });
+        // X still fetches posts in response to scrolling its original timeline. X keeps the posts of about four
+        // screens above its view on its page and the copies are made from those, so with the native cards (whose
+        // columns take many posts a screen) the page moves on by more than a screen at a time, and sooner: one
+        // screen every half second held the cards to about one new post a second.
+        const step = nativeMode ? window.innerHeight * 2.5 : Math.max(window.innerHeight * 0.85, 400);
+        window.scrollBy({ top: step, behavior: 'instant' });
         scheduleSync();
         if (window.scrollY === before) {
-            // Give X's pending network request time to add another page.
-            loadTimer = setTimeout(() => {
-                if (window.scrollY < document.scrollingElement.scrollHeight - window.innerHeight - 2) {
+            // At the end of X's page: X's request for more adds to the page when it answers, which is looked for
+            // every quarter second, up to two seconds.
+            const height = document.scrollingElement.scrollHeight;
+            const waitStarted = Date.now();
+            const wait = () => {
+                if (document.scrollingElement.scrollHeight > height + 2) {
+                    advanceTimeline(stepsLeft - 1);
+                } else if (Date.now() - waitStarted < 2000) {
+                    loadTimer = setTimeout(wait, 250);
+                } else if (window.scrollY < document.scrollingElement.scrollHeight - window.innerHeight - 2) {
                     advanceTimeline(stepsLeft - 1);
                 } else {
                     finishLoading();
                 }
-            }, 2000);
+            };
+            loadTimer = setTimeout(wait, 250);
             return;
         }
-        loadTimer = setTimeout(() => advanceTimeline(stepsLeft - 1), 500);
+        loadTimer = setTimeout(() => advanceTimeline(stepsLeft - 1), nativeMode ? 200 : 500);
     }
 
     function loadWhenNearBottom() {
         if (loading || revealQueue.length || panel.hidden || cards.size === 0 || !nearBottom()) return;
         loading = true;
-        // X's page may have been following cards further up; X fetches more only at the end of its timeline.
-        if (nativeMode) window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
+        // X's page may have been following cards further up; X fetches more only at the end of its timeline. It goes
+        // on from the last post copied, not straight to the end: X keeps only the posts near its view on its page,
+        // and a jump past ones it had fetched but not yet shown left them out of the cards (up to a quarter of them).
+        if (nativeMode) {
+            window.scrollTo({ top: Math.max(window.scrollY, copiedBottom - window.innerHeight), behavior: 'instant' });
+        }
         loadStatus.textContent = articlesPage(location.pathname) ? L('正在加载更多文章…', 'Loading more articles…')
             : peoplePage(location.pathname) ? L('正在加载更多用户…', 'Loading more people…')
             : location.pathname.startsWith('/notifications')
             ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
-        advanceTimeline(5);
+        advanceTimeline(nativeMode ? 12 : 5);
     }
 
     panel.addEventListener('scroll', loadWhenNearBottom, { passive: true });
@@ -2287,7 +2308,9 @@ function readSource(node, theme, notification) {
 // Marks a reply's "Replying to @…" line, which the notifications keep on one line (see timeline.css).
 function markReplyTo(copy) {
     const text = copy.querySelector('[data-testid="tweetText"]');
-    const mention = text && Array.from(copy.querySelectorAll('a[href]')).find(link => link.innerText.trim().startsWith('@') &&
+    // textContent, not innerText: the copy is not on the page yet, and WebKit lays out the whole page for each
+    // innerText first, which with the cards and X's long page took most of a second per post while loading.
+    const mention = text && Array.from(copy.querySelectorAll('a[href]')).find(link => link.textContent.trim().startsWith('@') &&
         !link.closest('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]'));
     let line = mention;
     while (line?.parentElement && !line.parentElement.contains(text)) line = line.parentElement;

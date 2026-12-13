@@ -397,13 +397,14 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
         }
     }
 
-    /// The page keeps about a screen and a half of cards ready below. The feed's height counts too, so the end
-    /// being still in view after new cards arrived asks for more again.
+    /// The page keeps about three screens of cards ready below: the columns take many posts a screen, and X takes a
+    /// moment to answer for more. The feed's height counts too, so the end being still in view after new cards
+    /// arrived asks for more again.
     private func reportBottom() {
         let visible = scrollView.contentView.bounds
         guard visible.height > 0 else { return }
         let height = layout.contentHeight
-        let near = height - visible.minY - visible.height <= visible.height * 1.5
+        let near = height - visible.minY - visible.height <= visible.height * 3
         let rounded = (height / 200).rounded()
         guard bottomReport?.near != near || bottomReport?.height != rounded else { return }
         bottomReport = (near, rounded)
