@@ -733,6 +733,12 @@ final class ReaderModel: NSObject, ObservableObject {
 }
 
 extension ReaderModel: WKNavigationDelegate, WKUIDelegate {
+    /// X's buttons for adding pictures and videos (to an article, a post or a reply).
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        FilePicker.choose(parameters, for: webView, completion: completionHandler)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         topics = []
         updateNavigation()

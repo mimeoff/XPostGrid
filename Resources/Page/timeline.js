@@ -329,6 +329,7 @@ function startReader() {
             Date.now() - menuOpenedAt > 1000) {
             menuOpenedAt = 0;
         }
+        if (deletingArticle) settleDeletedArticle();
         if (document.querySelector('#layers [role="alertdialog"]')) {
             alertOpen = true;
         } else if (alertOpen) {
@@ -638,6 +639,36 @@ function startReader() {
         };
         look();
     }
+
+    // X was asked to delete an article: its card goes (fading) once X's row for it has gone, or stays if X kept it.
+    function settleDeletedArticle() {
+        const { path, at } = deletingArticle;
+        const stillThere = Array.from(document.querySelectorAll('main [data-testid="cellInnerDiv"]'))
+            .some(cell => readCell(cell, readArticle)?.path === path);
+        if (stillThere) {
+            if (Date.now() - at > 8000) deletingArticle = null;
+            else setTimeout(scheduleSync, 300);
+            return;
+        }
+        deletingArticle = null;
+        const entry = cards.get(path);
+        if (!entry) return;
+        cards.delete(path);
+        cardSizes.unobserve(entry.card);
+        const card = entry.card;
+        card.style.pointerEvents = 'none';
+        const fade = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200;
+        card.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.96)' }],
+            { duration: fade, easing: 'ease-in' }).finished.then(() => card.remove(), () => card.remove());
+    }
+    // The click on X's "Yes, delete" for the article whose menu the card opened.
+    document.addEventListener('click', event => {
+        if (!articleMenuFor || !event.target.closest?.('[data-testid="confirmationSheetConfirm"]')) return;
+        if (!articlesPage(location.pathname)) return;
+        deletingArticle = { path: articleMenuFor, at: Date.now() };
+        articleMenuFor = null;
+        setTimeout(scheduleSync, 300);
+    }, true);
 
     function scheduleSync() {
         if (scheduled) return;
@@ -1404,6 +1435,10 @@ let menuCheck = 0;
 // on its own, so the question is the end of it, as cancelling with Escape already is.
 let alertOpen = false;
 let alertClosedAt = 0;
+// The article whose menu was opened last, and the one X was asked to delete (with when). Cards outlive X's rows,
+// which X lets go of as its list scrolls, so a deleted article's card goes only once X has taken its row away.
+let articleMenuFor = null;
+let deletingArticle = null;
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 
@@ -1815,6 +1850,7 @@ function makeArticleCard(path, sourceCell) {
         const button = liveCell(path, sourceCell(), readArticle, 'main [data-testid="cellInnerDiv"]')
             ?.querySelector('button[aria-label]');
         if (!button) return;
+        articleMenuFor = path;
         button.click();
         menuOpenedAt = Date.now();
         document.documentElement.classList.add('x-reader-composer-open');

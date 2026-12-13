@@ -169,7 +169,7 @@ struct PostSheet: View {
 
 /// The web view in the post sheet, with what the header needs to know about it.
 @MainActor
-final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
+final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     @Published private(set) var canGoBack = false
     @Published private(set) var title = L("帖子", "Post")
     /// Whether the page shows what was asked for yet (see `readyScript`).
@@ -435,6 +435,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         webView.customUserAgent = safariUserAgent
         super.init()
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         // No white page before X paints its own background.
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
@@ -706,6 +707,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         if parts.first == "compose", parts.contains("unsent") { return L("草稿", "Drafts") }
         if parts.first == "intent" || parts.first == "compose" { return L("回复", "Reply") }
         return "X"
+    }
+
+    /// X's buttons for adding a photo or video to a reply, or to a post written from the sheet.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        FilePicker.choose(parameters, for: webView, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
