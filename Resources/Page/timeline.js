@@ -16,6 +16,8 @@ const articlesPage = path => /^\/compose\/articles\/?$/.test(path);
 // X's editor for one of them (not its focus mode, already a page of its own), shown without X's navigation and
 // list of articles beside it: the app's sidebar and its cards of articles stand for them (see timeline.css).
 const articleEditor = path => /^\/compose\/articles\/edit\/\d+\/?$/.test(path);
+// X's analytics (in the creator studio): its tabs (overview, audience, content…) go to the app's top bar.
+const analyticsPage = path => /^\/i\/account_analytics(?:\/|$)/.test(path);
 // First parts of X's paths that are pages of X's own, not accounts.
 const xPages = new Set(['home', 'explore', 'notifications', 'messages', 'search', 'settings', 'i', 'compose', 'login',
     'logout', 'signup', 'tos', 'privacy', 'jobs', 'hashtag', 'intent', 'share', 'account', 'bookmarks', 'lists',
@@ -79,7 +81,6 @@ function startReader() {
     // Every post path in a card, mapped to its card's entry; a conversation thread shares one entry.
     const postGroups = new Map();
     const toolbarControls = new Map();
-    const studioRows = new Set();
     let nativeStudioClick = false;
     let lastTopics = '';
     let moreRequest;
@@ -357,19 +358,48 @@ function startReader() {
             return;
         }
         const studio = enabled ? studioTools([...dialogs, ...(timeline ? [] : [primary, document.querySelector('main'), document.body])]) : [];
-        const nextStudioRows = new Set(studio.map(item => item.row).filter(Boolean));
-        for (const row of studioRows) {
-            if (!nextStudioRows.has(row)) row.removeAttribute('data-x-reader-studio-row');
-        }
-        studioRows.clear();
-        for (const row of nextStudioRows) {
-            if (!nativeStudioClick) row.setAttribute('data-x-reader-studio-row', '');
-            studioRows.add(row);
-        }
 
         syncProfile(onProfile && !studio.length);
+        const analytics = enabled && !studio.length && analyticsPage(location.pathname);
+        const analyticsTabs = analytics ? document.querySelector('main [role="tablist"]') : null;
+        for (const list of document.querySelectorAll('[data-x-reader-toolbar-tabs]')) {
+            if (list !== analyticsTabs) list.removeAttribute('data-x-reader-toolbar-tabs');
+        }
+        analyticsTabs?.setAttribute('data-x-reader-toolbar-tabs', '');
+        // X keeps room beside its analytics for a column it does not show there, behind a rule: the analytics
+        // take the width.
+        const main = document.querySelector('main');
+        for (let node = analyticsTabs?.parentElement; node && node !== main; node = node.parentElement) {
+            if (node.hasAttribute('data-x-reader-analytics-column')) break;
+            if (getComputedStyle(node).borderRightWidth !== '0px' && node.getBoundingClientRect().width > 600) {
+                node.setAttribute('data-x-reader-analytics-column', '');
+                node.parentElement?.setAttribute('data-x-reader-analytics-column', '');
+                node.parentElement?.parentElement?.setAttribute('data-x-reader-analytics-frame', '');
+                break;
+            }
+        }
+        // The audience tab's cards, in X's two columns, as one page: the app's layout for them (timeline.css).
+        const audience = analytics && /\/audience\/?$/.test(location.pathname)
+            ? Array.from(document.querySelectorAll('main [class*="lg:grid-cols-2"]')).find(grid => grid.querySelector('[class~="order-1"]'))
+            : null;
+        for (const grid of document.querySelectorAll('[data-x-reader-audience]')) {
+            if (grid !== audience) grid.removeAttribute('data-x-reader-audience');
+        }
+        audience?.setAttribute('data-x-reader-audience', '');
+        if (analytics && !analyticsTranslation) {
+            // Not on every change at once: X's content tab is a long list.
+            analyticsTranslation = setTimeout(() => {
+                analyticsTranslation = 0;
+                translateAnalytics();
+            }, 120);
+        }
         if (studio.length || !timeline) {
-            publishToolbar(studio);
+            publishToolbar(analyticsTabs ? Array.from(analyticsTabs.querySelectorAll('[role="tab"]'), tab => ({
+                control: tab,
+                id: topicKey(tab),
+                label: topicLabel(tab).slice(0, 120),
+                selected: tab.getAttribute('aria-selected') === 'true'
+            })) : studio);
             panel.hidden = true;
             finishLoading();
             return;
@@ -958,7 +988,6 @@ function startReader() {
         }
         if (nativeStudioClick) return;
         nativeStudioClick = true;
-        for (const row of studioRows) row.removeAttribute('data-x-reader-studio-row');
         control.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         requestAnimationFrame(() => {
             const bounds = control.getBoundingClientRect();
@@ -1429,6 +1458,7 @@ function articleTeaser(copy, id) {
 
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
+let analyticsTranslation = 0;
 let menuCheck = 0;
 // When X's last question (delete this article?) went away: X opens its menu again when the question is cancelled
 // by a click, as on its site, where the menu is beside its list. Here the list is hidden and the menu would float
@@ -1817,6 +1847,86 @@ function displayPerson(card, person) {
     card.setAttribute('aria-label', L(`打开 ${person.name} 的主页`, `Open ${person.name}'s profile`));
     card.replaceChildren(...parts);
     translateCard(card);
+}
+
+// X's analytics are in English whatever the account's language; with the app in Chinese its labels are given in
+// Chinese. Only text that is one of these labels exactly is changed (never one's posts, listed in the content
+// tab), and X writing a label again (a new range, another tab) has it changed again.
+const analyticsLabels = new Map(Object.entries({
+    'Account overview': '账号概览', 'Video overview': '视频概览', 'Verified': '已认证', 'Verified only': '仅认证用户',
+    'Impressions': '展示次数', 'Engagements': '互动次数', 'Engagement rate': '互动率', 'Engagement Rate': '互动率',
+    'Profile visits': '主页访问', 'Profile clicks': '主页点击', 'Likes': '喜欢', 'Reposts': '转帖', 'Replies': '回复',
+    'Quotes': '引用', 'Bookmarks': '书签', 'Shares': '分享', 'Posts': '帖子', 'Follows': '新增关注',
+    'New follows': '新增关注', 'Unfollows': '取消关注', 'Follows over time': '关注变化',
+    'Posts over time': '发帖变化', 'Followers': '关注者', 'Verified followers': '认证关注者',
+    'Active followers': '活跃关注者', 'About active followers': '关于活跃关注者',
+    'Active window: Last 24 hours': '活跃时段：过去 24 小时', 'Link clicks': '链接点击', 'URL clicks': '链接点击',
+    'Detail expands': '展开详情', 'Media views': '媒体观看', 'Media engagements': '媒体互动',
+    'Video views': '视频观看', 'Hashtag clicks': '话题标签点击', 'Permalink clicks': '帖子链接点击',
+    'Select secondary metric': '选择对比指标', 'Select date range': '选择日期范围', 'Download CSV': '下载 CSV',
+    'Daily': '按日', 'Weekly': '按周', 'Monthly': '按月', 'Bar': '柱状图', 'Line': '折线图', 'Area': '面积图',
+    'Date': '日期', 'Published date': '发布日期', 'Sort by': '排序方式', 'Sort descending': '降序',
+    'Sort ascending': '升序', 'Scroll to top': '回到顶部', 'Views': '观看次数', 'Watch Time (hours)': '观看时长（小时）',
+    'Completion Rate': '完播率', 'Average Watch Time': '平均观看时长', 'Video Completion': '视频完播',
+    'Start': '开始', 'Complete': '看完', 'Your videos': '你的视频', 'Video': '视频', 'Untitled': '无标题',
+    'All': '全部', 'None': '无', 'No spaces available for the selected filter': '所选筛选条件下没有空间',
+    'No data': '暂无数据', 'No data available': '暂无数据', 'Loading': '加载中', 'Top posts': '热门帖子',
+    'Top locations': '主要地区', 'Gender': '性别', 'Age': '年龄', 'Country': '国家/地区', 'Language': '语言',
+    'Follows over time info': '关于关注变化', 'Posts over time info': '关于发帖变化',
+    'Active times': '活跃时段', 'Gender data may be inferred': '性别数据可能为推断', 'Male': '男性',
+    'Female': '女性', 'Not specified': '未说明', 'Device': '设备', 'Web': '网页', 'Other': '其他',
+    'Following': '关注关系', 'Non-followers': '非关注者', 'Least engaged': '互动最少', 'Most engaged': '互动最多',
+    'Hong Kong SAR China': '中国香港', 'Macao SAR China': '中国澳门', 'Mo': '一', 'Tu': '二', 'We': '三', 'Th': '四', 'Fr': '五', 'Sa': '六', 'Su': '日'
+}));
+const analyticsPatterns = [
+    [/^([\d,.]+[KMB万]?) views?$/, '$1 次观看'],
+    [/^Last (\d+) days$/, '过去 $1 天'],
+    [/^Last (\d+) hours$/, '过去 $1 小时']
+];
+
+// Countries and regions, by the English names X gives them (those of Intl.DisplayNames, as "Hong Kong SAR China").
+try {
+    const english = new Intl.DisplayNames(['en'], { type: 'region' });
+    const chinese = new Intl.DisplayNames(['zh-Hans'], { type: 'region' });
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    for (const first of letters) {
+        for (const second of letters) {
+            const code = first + second;
+            const name = english.of(code);
+            const label = name && name !== code && chinese.of(code);
+            if (label && label !== code && !analyticsLabels.has(name)) analyticsLabels.set(name, label);
+        }
+    }
+} catch {}
+
+function analyticsLabel(text) {
+    const trimmed = text.trim();
+    const label = analyticsLabels.get(trimmed);
+    if (label) return text.replace(trimmed, label);
+    for (const [pattern, replacement] of analyticsPatterns) {
+        if (pattern.test(trimmed)) return text.replace(trimmed, trimmed.replace(pattern, replacement));
+    }
+    return null;
+}
+
+function translateAnalytics() {
+    if (!uiChinese) return;
+    for (const root of [document.querySelector('main'), document.getElementById('layers')]) {
+        if (!root) continue;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (node.parentElement?.closest('style, script, [contenteditable="true"]')) continue;
+            const label = node.nodeValue.length < 80 && analyticsLabel(node.nodeValue);
+            if (label && label !== node.nodeValue) node.nodeValue = label;
+        }
+        for (const element of root.querySelectorAll('[aria-label], [placeholder]')) {
+            for (const name of ['aria-label', 'placeholder']) {
+                const value = element.getAttribute(name);
+                const label = value && value.length < 80 && analyticsLabel(value);
+                if (label && label !== value) element.setAttribute(name, label);
+            }
+        }
+    }
 }
 
 // One of one's own articles in X's list (a draft or a published one): its status and time, title and opening lines.

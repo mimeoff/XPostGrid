@@ -91,7 +91,8 @@ struct ContentView: View {
                     Label(L("返回", "Back"), systemImage: "chevron.left")
                 }
                 .keyboardShortcut("[", modifiers: .command)
-                .help(L("返回（⌘[）", "Back (⌘[)"))
+                .help(model.backToStudio ? L("返回创作者工作室（⌘[）", "Back to Creator Studio (⌘[)")
+                                         : L("返回（⌘[）", "Back (⌘[)"))
             }
         }
         if !model.topics.isEmpty {

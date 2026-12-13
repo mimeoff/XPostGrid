@@ -14,6 +14,9 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Someone's profile opened from another page (a card of a person, a name in a post), or X's editor for an
     /// article opened from the list of articles: back returns from it.
     @Published private(set) var canGoBack = false
+    /// On a page opened from the creator studio (analytics and its tabs, inspiration…): Back goes to the studio.
+    private var fromStudio = false
+    var backToStudio: Bool { fromStudio }
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
     @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
@@ -668,7 +671,13 @@ final class ReaderModel: NSObject, ObservableObject {
     /// and its focus mode, which X keeps as pages of their own, to the page before them all (the list of articles).
     func goBack() {
         guard canGoBack else { return }
-        if let path = webView.url?.path, Self.isArticleEditor(path),
+        if fromStudio {
+            if let studio = webView.backForwardList.backList.last(where: { Self.isStudioHome($0.url.path) }) {
+                webView.go(to: studio)
+            } else {
+                webView.load(URLRequest(url: URL(string: "https://x.com/i/jf/creators/studio")!))
+            }
+        } else if let path = webView.url?.path, Self.isArticleEditor(path),
            let item = webView.backForwardList.backList.last(where: { !Self.isArticleEditor($0.url.path) }) {
             webView.go(to: item)
         } else {
@@ -732,7 +741,14 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         let previous = currentPath
         currentPath = path
-        canGoBack = webView.canGoBack && (isOthersProfile(path) || Self.isArticleEditor(path))
+        if Self.isStudioHome(path) || navItems.contains(where: { $0.path == path })
+            || Destination.allCases.contains(where: { $0.url?.path == path }) {
+            fromStudio = false
+        } else if let previous, Self.isStudioHome(previous) {
+            fromStudio = true
+        }
+        canGoBack = fromStudio
+            || webView.canGoBack && (isOthersProfile(path) || Self.isArticleEditor(path))
         if let previous, Self.isArticleEditor(previous), Self.isPostPath(path), isOwn(path) {
             articlePublished(path)
         }
@@ -750,6 +766,11 @@ final class ReaderModel: NSObject, ObservableObject {
         studioCatchers.removeAll { $0 === catcher }
         studioRequestUntil = .distantPast
         webView.load(URLRequest(url: url))
+    }
+
+    /// The creator studio's own page, with its list of tools.
+    private static func isStudioHome(_ path: String) -> Bool {
+        path.range(of: #"^/i/jf/creators/studio/?$"#, options: .regularExpression) != nil
     }
 
     private static func isStudioPath(_ url: URL) -> Bool {

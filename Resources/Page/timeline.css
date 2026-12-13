@@ -381,6 +381,52 @@ html.x-reader-articles-page #x-reader-panel .x-reader-grid { --x-reader-card-min
     #x-reader-panel .x-reader-article-new[data-pending] .x-reader-article-plus { animation-duration: 2.4s; }
 }
 
+/* A row of X's tabs shown in the app's top bar instead (X's analytics). */
+[data-x-reader-toolbar-tabs] { display: none !important; }
+
+/* X's analytics take the width beside the sidebar, and their row of figures fits on one line when there is room
+   (X's cards are made no narrower than 175 points, which left the last of nine on a line of its own). */
+[data-x-reader-analytics-column] {
+    width: 100% !important;
+    max-width: none !important;
+    flex-grow: 1 !important;
+    border-right-width: 0 !important;
+}
+
+[data-x-reader-analytics-frame] { padding-right: 0 !important; }
+
+/* X caps its tabs (audience, content…) at 1400 points; they take the window's width as the overview does. */
+[data-x-reader-analytics-column] [class*="max-w-[1400px]"] { max-width: none !important; }
+
+/* The audience tab on one page, when it is wide enough: X's two columns of cards become three, ages, gender and
+   countries on the first row, the active times across two columns under them, and devices over follow status
+   beside these. Narrower, X's own two columns stay. */
+@media (min-width: 1100px) {
+    [data-x-reader-audience] {
+        max-width: none !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        grid-template-areas:
+            "age gender country"
+            "active active device"
+            "active active following";
+        align-items: stretch;
+    }
+    [data-x-reader-audience] > div { display: contents !important; }
+    [data-x-reader-audience] > div > div { margin: 0 !important; display: flex; }
+    [data-x-reader-audience] > div > div > div { display: flex; flex: 1; min-width: 0; }
+    [data-x-reader-audience] > div > div section { flex: 1; min-width: 0; }
+    [data-x-reader-audience] [class~="order-1"] { grid-area: age; }
+    [data-x-reader-audience] [class~="order-2"] { grid-area: gender; }
+    [data-x-reader-audience] [class~="order-3"] { grid-area: country; }
+    [data-x-reader-audience] [class~="order-4"] { grid-area: device; }
+    [data-x-reader-audience] [class~="order-5"] { grid-area: active; }
+    [data-x-reader-audience] [class~="order-6"] { grid-area: following; }
+}
+
+[data-x-reader-analytics-column] [class*="grid-cols-[repeat(auto-fit"] {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, calc(50% - 8px)), 1fr)) !important;
+}
+
 /* X's article editor: the app's sidebar stands for X's navigation, and the app's cards of articles for X's list
    beside the editor (hidden only while X shows both: on a narrow window X shows the editor alone). The editor
    takes the room, its text centred as X keeps it, and its row of formatting buttons centred over the text. */
@@ -591,9 +637,6 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-car
     opacity: 0 !important;
     pointer-events: none !important;
 }
-
-/* The studio toolbar sends clicks to these same X controls. */
-[data-x-reader-studio-row] { display: none !important; }
 
 #x-reader-panel .x-reader-translated {
     display: inline-block;
