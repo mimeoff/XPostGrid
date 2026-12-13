@@ -46,7 +46,7 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                NoticeStack(center: model.notices, open: model.openNotice)
+                NoticeStack(center: model.notices, open: model.openNotice, reply: model.replyToNotice)
             }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))

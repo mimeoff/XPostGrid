@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The new notifications waiting to pop up, shown one at a time in the order they came, each for a few seconds.
-/// The card under the pointer stays until the pointer leaves it.
+/// The new notifications waiting to pop up, shown one at a time in the order they came. A card stays until it is
+/// opened or closed, so none goes by unseen; the next one then takes its place.
 @MainActor
 final class NoticeCenter: ObservableObject {
     @Published private(set) var current: XNotice?
@@ -9,52 +9,50 @@ final class NoticeCenter: ObservableObject {
     @Published private(set) var waiting = 0
     private var queue: [XNotice] = []
     private var shown = Set<String>()
-    private var timer: Task<Void, Never>?
-    private static let duration: Duration = .seconds(6)
+    /// The most kept waiting: past it the oldest go, as X's own list has them anyway.
+    private static let limit = 30
 
-    var hovering = false {
-        didSet {
-            guard hovering != oldValue else { return }
-            if hovering { timer?.cancel() } else { schedule() }
-        }
-    }
-
-    /// Adds notifications to the end of the queue, oldest first; one already shown or waiting is skipped.
+    /// Adds notifications to the end of the queue, oldest first; one already shown or waiting is skipped. X words
+    /// a notification anew as more happens about the same post ("A and 2 others liked…"): the newer wording takes
+    /// the place of the one shown or waiting for it, rather than queuing a second card about the same thing.
     func enqueue(_ notices: [XNotice]) {
         let fresh = notices.filter { shown.insert($0.id).inserted }
         guard !fresh.isEmpty else { return }
         if shown.count > 500 { shown = Set(fresh.map(\.id)) }
-        queue += fresh
+        for notice in fresh {
+            if let current, Self.sameSubject(current, notice) {
+                withAnimation(.smooth(duration: 0.25)) { self.current = notice }
+            } else if let index = queue.firstIndex(where: { Self.sameSubject($0, notice) }) {
+                queue[index] = notice
+            } else {
+                queue.append(notice)
+            }
+        }
+        if queue.count > Self.limit { queue.removeFirst(queue.count - Self.limit) }
         if current == nil { advance() } else { waiting = queue.count }
     }
 
     /// Takes the card away and shows the next one, if any.
     func dismiss() { advance() }
 
-    /// Takes every card away (the user went to X's notifications).
+    /// Takes every card away (closed all, or the user went to X's notifications).
     func clear() {
         queue.removeAll()
-        timer?.cancel()
         waiting = 0
         withAnimation(.smooth(duration: 0.25)) { current = nil }
     }
 
     private func advance() {
-        timer?.cancel()
         let next = queue.isEmpty ? nil : queue.removeFirst()
         withAnimation(.spring(duration: 0.45, bounce: 0.18)) { current = next }
         waiting = queue.count
-        schedule()
     }
 
-    private func schedule() {
-        timer?.cancel()
-        guard current != nil, !hovering else { return }
-        timer = Task { [weak self] in
-            try? await Task.sleep(for: Self.duration)
-            guard !Task.isCancelled else { return }
-            self?.advance()
-        }
+    /// Two notifications of one kind about one post (or person): later news of the same thing.
+    private static func sameSubject(_ a: XNotice, _ b: XNotice) -> Bool {
+        guard let link = a.link, link == b.link, a.kind == b.kind else { return false }
+        // Replies and mentions are each a post of their own, with their own link: never the same.
+        return a.kind != .reply && a.kind != .mention
     }
 }
 
@@ -63,6 +61,7 @@ final class NoticeCenter: ObservableObject {
 struct NoticeStack: View {
     @ObservedObject var center: NoticeCenter
     let open: (XNotice) -> Void
+    let reply: (XNotice) -> Void
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -78,13 +77,13 @@ struct NoticeStack: View {
                         .zIndex(-Double(depth + 1))
                         .transition(.opacity)
                 }
-                NoticeCard(notice: notice, waiting: center.waiting,
-                           open: { open(notice) }, close: center.dismiss, clearAll: center.clear)
+                NoticeCard(notice: notice, waiting: center.waiting, open: { open(notice) },
+                           reply: notice.canReply ? { reply(notice) } : nil,
+                           close: center.dismiss, clearAll: center.clear)
                     .id(notice.id)
                     .transition(.asymmetric(
                         insertion: .move(edge: .trailing).combined(with: .opacity),
                         removal: .scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity)))
-                    .onHover { center.hovering = $0 }
             }
         }
         .animation(.smooth(duration: 0.25), value: center.waiting)
@@ -102,12 +101,19 @@ struct NoticeCard: View {
     let notice: XNotice
     let waiting: Int
     let open: () -> Void
+    /// For a reply or mention: answers it in X's composer.
+    let reply: (() -> Void)?
     let close: () -> Void
     let clearAll: () -> Void
     @State private var hovering = false
+    /// When the card came: a click in its first moments was meant for the card before it (a second click on
+    /// Close, which this card has just slid under), and does not open it.
+    @State private var appeared = Date()
 
     var body: some View {
-        Button(action: open) {
+        Button {
+            if Date().timeIntervalSince(appeared) > 0.4 { open() }
+        } label: {
             HStack(alignment: .top, spacing: 12) {
                 kindIcon
                 VStack(alignment: .leading, spacing: 5) {
@@ -132,12 +138,8 @@ struct NoticeCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if waiting > 0 {
-                        Text(L("还有 \(waiting) 条新通知", "\(waiting) more new"))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.tint)
-                            .padding(.top, 2)
-                    }
+                    // Room for the buttons laid over this corner (see actions).
+                    if reply != nil || waiting > 0 { Color.clear.frame(height: 26) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -149,6 +151,8 @@ struct NoticeCard: View {
         // Tinted with the window's colour: the cards and pictures under it would show through plain glass.
         .glassEffect(Self.glass.interactive(), in: .rect(cornerRadius: Self.radius, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+        // Over the glass, as the close button is: under it the card's own click would take theirs.
+        .overlay(alignment: .bottomLeading) { actions }
         .overlay(alignment: .topLeading) { closeButton }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
@@ -156,6 +160,7 @@ struct NoticeCard: View {
         .accessibilityAction(named: L("关闭", "Close"), close)
         .contextMenu {
             Button(L("打开", "Open"), action: open)
+            if let reply { Button(L("回复", "Reply"), action: reply) }
             Button(L("关闭", "Close"), action: close)
             if waiting > 0 { Button(L("全部关闭", "Close All"), action: clearAll) }
         }
@@ -216,7 +221,44 @@ struct NoticeCard: View {
         .accessibilityHidden(true)
     }
 
-    /// Shown while the pointer is on the card, in its corner as the system's notifications have it.
+    /// Under the text: Reply for a reply or mention, and while more wait, how many with a way to close them all.
+    @ViewBuilder
+    private var actions: some View {
+        if reply != nil || waiting > 0 {
+            HStack(spacing: 8) {
+                if let reply {
+                    Button(action: reply) {
+                        Label(L("回复", "Reply"), systemImage: "arrowshape.turn.up.left")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            // Not glass of its own: interactive glass inside the card's took the click.
+                            .background(Color.accentColor.opacity(0.22), in: .capsule)
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("在 X 的回复框中回复", "Reply in X's composer"))
+                }
+                Spacer(minLength: 0)
+                if waiting > 0 {
+                    Text(L("还有 \(waiting) 条", "\(waiting) more"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.tint)
+                    Button(L("全部关闭", "Close All"), action: clearAll)
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help(L("关闭所有新通知", "Close all new notifications"))
+                }
+            }
+            .padding(.leading, 54)
+            .padding(.trailing, 14)
+            .padding(.bottom, 12)
+        }
+    }
+
+    /// In its corner as the system's notifications have it; faint until the pointer is on the card, since the card
+    /// stays until it is closed.
     private var closeButton: some View {
         Button(action: close) {
             Image(systemName: "xmark")
@@ -226,7 +268,7 @@ struct NoticeCard: View {
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .offset(x: -6, y: -6)
-        .opacity(hovering ? 1 : 0)
+        .opacity(hovering ? 1 : 0.45)
         .help(L("关闭", "Close"))
         .accessibilityHidden(true)
     }

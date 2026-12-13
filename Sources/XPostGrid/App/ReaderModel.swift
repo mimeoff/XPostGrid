@@ -165,6 +165,13 @@ final class ReaderModel: NSObject, ObservableObject {
         DebugProbe.start(feed: webView)
         DebugProbe.replyPage = { [weak self] in self?.replyPage.webView }
         DebugProbe.postPage = { [weak self] in self?.postPage.webView }
+        DebugProbe.showNotices = { [weak self] count, replies in
+            Task { @MainActor in
+                guard let self else { return }
+                let fetched = await self.noticeFetcher.fetch().filter { !replies || $0.canReply }
+                self.notices.enqueue(Array(fetched.prefix(count).reversed()))
+            }
+        }
         #endif
     }
 
@@ -635,15 +642,25 @@ final class ReaderModel: NSObject, ObservableObject {
         if let unread = unreadNotifications, unread > count { await showNewNotifications(upTo: unread) }
     }
 
-    /// A notification's card opens what it is about: a post or profile in the detail window, X's grouped
-    /// notifications (more people liked a post) on X's own list.
+    /// A notification's card opens what it is about: a post in the detail window (in the page kept for posts, where
+    /// it can be liked, replied to and so on as on X), a profile there too, X's grouped notifications (more people
+    /// liked a post) on X's own list. The card stays while another detail window is open.
     func openNotice(_ notice: XNotice) {
-        notices.dismiss()
-        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url), post == nil {
-            post = PostRequest(id: link, url: url)
+        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
+            guard post == nil else { return }
+            notices.dismiss()
+            openInSheet(link)
         } else {
+            notices.dismiss()
             send("reader:nav-select", [["/notifications"]])
         }
+    }
+
+    /// A reply or mention's Reply: X's composer for it, in the reply sheet.
+    func replyToNotice(_ notice: XNotice) {
+        guard post == nil, let link = notice.link, notice.canReply else { return }
+        notices.dismiss()
+        reply(to: link)
     }
 
     /// Goes back to the page this one was opened from (see canGoBack).

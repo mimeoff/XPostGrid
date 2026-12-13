@@ -25,6 +25,12 @@ struct XNotice: Identifiable, Equatable {
     let time: Date?
     /// Where it leads on X: a post, or a profile; none for X's grouped notifications, opened on X's list.
     let link: String?
+
+    /// A reply or mention of a post, which can be answered.
+    var canReply: Bool {
+        (kind == .reply || kind == .mention)
+            && link?.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil
+    }
 }
 
 /// Reads the newest notifications from X's notifications page, loaded in a web view of its own that is never shown

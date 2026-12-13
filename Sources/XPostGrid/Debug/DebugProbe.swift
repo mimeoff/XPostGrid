@@ -14,6 +14,9 @@ enum DebugProbe {
     static var replyPage: (() -> WKWebView?)?
     /// The post page, for scripts that start with //post.
     static var postPage: (() -> WKWebView?)?
+    /// For "//notices N" (or "//notices N replies", replies and mentions only): pops up X's newest N
+    /// notifications, as if they had just come.
+    static var showNotices: ((Int, Bool) -> Void)?
 
     static func start(feed: WKWebView) {
         guard let directory = ProcessInfo.processInfo.environment["XPOSTGRID_PROBE_DIR"] else { return }
@@ -25,6 +28,12 @@ enum DebugProbe {
             MainActor.assumeIsolated {
                 guard let script = try? String(contentsOf: input, encoding: .utf8) else { return }
                 try? FileManager.default.removeItem(at: input)
+                if script.hasPrefix("//notices") {
+                    let words = script.dropFirst(9).split(separator: " ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    showNotices?(words.first.flatMap { Int($0) } ?? 3, words.contains("replies"))
+                    try? "ok".write(to: output, atomically: true, encoding: .utf8)
+                    return
+                }
                 let reply = script.hasPrefix("//reply"), post = script.hasPrefix("//post")
                 let world = script.hasPrefix("//page") || reply || post ? WKContentWorld.page : readerWorld
                 guard let target = reply ? replyPage?() : post ? postPage?() : feed else { return }
