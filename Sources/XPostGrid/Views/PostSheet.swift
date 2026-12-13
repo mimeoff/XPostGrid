@@ -8,20 +8,24 @@ import WebKit
 struct PostSheet: View {
     let request: PostRequest
     @ObservedObject var page: PostPage
-    /// The most the sheet may take: the window's height, less a margin.
-    let maxHeight: CGFloat
+    /// The most the sheet may take: the window's size, less a margin.
+    let maxSize: CGSize
     let onFailure: () -> Void
     let close: () -> Void
     @State private var keyMonitor: Any?
     @State private var headerHeight: CGFloat = 58
 
-    /// A reply's sheet is as tall as X's composer (the post replied to, the text, the tool bar), and grows with
-    /// what is written in it; a post's is tall, as long as the window allows.
+    /// As wide as X's column with a margin, narrower in a narrow window.
+    private var width: CGFloat { min(680, max(360, maxSize.width)) }
+
+    /// As tall as what it shows, within the window: a reply's is as tall as X's composer (the post replied to, the
+    /// text, the tool bar) and grows with what is written in it; a post's as its conversation, growing as the
+    /// replies come. A post opens as tall as the window allows, until its page says how tall it is.
     private var height: CGFloat {
-        // What the reply page says before it shows this reply is about the composer it rested on.
+        // What a kept page says before it shows this one is about the one before.
         let content = page.ready ? page.contentHeight : nil
-        let wanted = request.reply ? headerHeight + (content ?? 380) : 820
-        return max(260, min(wanted, maxHeight))
+        let wanted = headerHeight + (content ?? (request.reply ? 380 : .greatestFiniteMagnitude))
+        return max(260, min(wanted, maxSize.height))
     }
 
     var body: some View {
@@ -57,13 +61,13 @@ struct PostSheet: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 header.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             }
-            .frame(width: 680, height: height)
+            .frame(width: width, height: height)
             .animation(.smooth(duration: 0.2), value: height)
             .presentationBackground {
                 if request.reply { Color.clear.glassEffect(.regular, in: .rect) } else { Color(nsColor: .windowBackgroundColor) }
             }
             .onAppear {
-                if request.reply { page.openReply(request.url) } else { page.load(request.url, onFailure: onFailure) }
+                if request.page == .fresh { page.load(request.url, onFailure: onFailure) } else { page.open(request.url, onFailure: onFailure) }
                 // Escape closes the sheet even while the web page has keyboard focus.
                 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     if event.keyCode == 53 {
@@ -76,8 +80,8 @@ struct PostSheet: View {
             .onDisappear {
                 if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
                 keyMonitor = nil
-                // The reply page is kept for the next reply, without what this one left in it.
-                if request.reply { page.reset() }
+                // A kept page is kept for the next post or reply, without what this one left in it.
+                if request.page != .fresh { page.reset() }
             }
     }
 
@@ -206,12 +210,17 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     var onReplySent: () -> Void = {}
 
     let webView: WKWebView
-    /// The page kept for replies (see `init(replies:)`).
-    private let replies: Bool
+    /// A page of its own for one sheet, or one kept for posts or for replies (see `init(kind:)`).
+    enum Kind { case fresh, post, reply }
+    private let kind: Kind
+    private var replies: Bool { kind == .reply }
+    private var kept: Bool { kind != .fresh }
+    /// How many pages back the page had when it showed what the sheet asked for: back goes no further.
+    private var historyStart = 0
     private var onFailure: () -> Void = {}
     private var observations: [NSKeyValueObservation] = []
 
-    // The reply page's state (see `openReply`).
+    // A kept page's state (see `open`).
     /// The reply the sheet asked for.
     private var asked: URL?
     /// Whether the sheet shows the page.
@@ -265,7 +274,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
                 document.querySelectorAll('img').length].join() : '';
             if (shape !== last) { last = shape; since = Date.now(); }
             if ((key && Date.now() - since >= 300) || Date.now() - started > 8000) {
-                window.webkit.messageHandlers.postReady.postMessage(true);
+                // X's page (even its "page doesn't exist", where a kept page for posts rests) has a main part
+                // once X started; the address tells a kept page which of its pages this was.
+                window.webkit.messageHandlers.postReady.postMessage({
+                    url: location.href, started: Boolean(document.querySelector('[role="main"]'))
+                });
                 return;
             }
             setTimeout(check, 50);
@@ -375,6 +388,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
                         trailing: Math.round(document.documentElement.clientWidth - box.getBoundingClientRect().right + 12) };
                 }
             }
+            // A post's page: how tall its conversation is (X's list of it, which is as tall as all of it, even
+            // the part X keeps off the page), for the sheet to be no taller.
+            if (!composing && /^\\/[^/]+\\/status\\/\\d+\\/?$/.test(location.pathname)) {
+                const list = document.querySelector('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')?.parentElement;
+                if (list) state.height = Math.ceil(list.getBoundingClientRect().bottom + window.scrollY + 12);
+            }
             const key = JSON.stringify(state);
             if (key === last) return;
             last = key;
@@ -394,11 +413,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     })();
     """
 
-    /// `replies`: the page kept for replies, which waits for X's composer and tells when X has made a reply.
-    init(replies: Bool = false) {
-        self.replies = replies
+    /// `kind`: a page for one sheet, or a kept one that is taken from post to post (or reply to reply) through X's
+    /// history, X staying started; the one kept for replies waits for X's composer and tells when X made a reply.
+    init(kind: Kind = .fresh) {
+        self.kind = kind
         let controller = WKUserContentController()
-        if replies {
+        if kind == .reply {
             controller.addUserScript(WKUserScript(source: Self.replyWatchScript, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: .page))
         }
@@ -411,31 +431,53 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         configuration.userContentController = controller
         // The reply page is laid out out of sight (a reply is got ready before its sheet opens) as wide as the sheet,
         // so what it shows and where it says X's tool bar is are right the moment the sheet opens.
-        webView = WKWebView(frame: replies ? CGRect(x: 0, y: 0, width: 680, height: 420) : .zero, configuration: configuration)
+        webView = WKWebView(frame: kind != .fresh ? CGRect(x: 0, y: 0, width: 680, height: 420) : .zero, configuration: configuration)
         webView.customUserAgent = safariUserAgent
         super.init()
         webView.navigationDelegate = self
         // No white page before X paints its own background.
         webView.underPageBackgroundColor = .clear
         webView.setValue(false, forKey: "drawsBackground")
-        controller.add(MessageHandler { [weak self] _ in self?.pageReady() }, contentWorld: readerWorld, name: "postReady")
+        controller.add(MessageHandler { [weak self] body in self?.pageReady(body as? [String: Any] ?? [:]) },
+                       contentWorld: readerWorld, name: "postReady")
         controller.add(MessageHandler { [weak self] body in self?.composerChanged(body as? [String: Any] ?? [:]) },
                        contentWorld: readerWorld, name: "postComposer")
         if replies {
             controller.add(MessageHandler { [weak self] _ in self?.onReplySent() }, contentWorld: .page, name: "xpgReplySent")
         }
         observations = [
-            webView.observe(\.canGoBack) { [weak self] webView, _ in
-                MainActor.assumeIsolated { self?.canGoBack = webView.canGoBack }
+            webView.observe(\.canGoBack) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.updateBack() }
             },
             webView.observe(\.url) { [weak self] webView, _ in
-                MainActor.assumeIsolated { self?.title = Self.title(for: webView.url) }
+                MainActor.assumeIsolated {
+                    self?.title = Self.title(for: webView.url)
+                    self?.updateBack()
+                }
             }
         ]
     }
 
-    private func pageReady() {
-        if !replies { ready = true } else if inSheet, composer != nil, webView.url == asked { ready = true }
+    /// The ready script's message: what was asked for is on the page (or it gave up waiting), and whether X started.
+    /// A kept page heeds it only from the page the sheet asked for: the one it rested on can send it as late as
+    /// the next one starts loading.
+    private func pageReady(_ message: [String: Any]) {
+        if kind == .fresh { return ready = true }
+        guard (message["url"] as? String).flatMap(URL.init(string:)) == webView.url else { return }
+        if message["started"] as? Bool == true { started = true }
+        guard inSheet, webView.url == asked else { return }
+        if kind == .post || composer != nil { showAsked() }
+    }
+
+    /// The page shows what the sheet asked for: back goes no further than this.
+    private func showAsked() {
+        ready = true
+        historyStart = webView.backForwardList.backList.count
+        updateBack()
+    }
+
+    private func updateBack() {
+        canGoBack = webView.canGoBack && webView.backForwardList.backList.count > historyStart
     }
 
     private func composerChanged(_ state: [String: Any]) {
@@ -455,7 +497,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         // A reply's composer is shown once the post replied to is there too.
         if replies, inSheet, !ready, webView.url == asked,
            state["replying"] as? Bool == true || webView.url?.query?.contains("in_reply_to") != true {
-            ready = true
+            showAsked()
             failed = false
         }
     }
@@ -500,7 +542,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         watch(asked)
     }
 
-    static let restingPage = URL(string: "https://x.com/intent/post")!
+    /// Where a kept page waits, out of sight: X's empty composer, or for posts an address X has nothing for.
+    private var restingPage: URL {
+        URL(string: replies ? "https://x.com/intent/post" : "https://x.com/i/xpostgrid-blank")!
+    }
 
     private var canSwitch: Bool { switching != nil || (started && !webView.isLoading) }
 
@@ -531,41 +576,58 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
         _ = switchTo(url)
     }
 
-    /// Opens X's reply composer in the reply page: at once if it was prepared, else through X's history, which takes
-    /// about a second rather than the two of loading X again; if X does not follow, or is not started, the page is
-    /// loaded.
-    func openReply(_ url: URL) {
+    /// Opens a post, or X's reply composer, in a kept page: a reply at once if it was prepared, else through X's
+    /// history, which takes about a second rather than the three to five of starting X in a page; if X does not
+    /// follow, or is not started, the page is loaded.
+    func open(_ url: URL, onFailure: @escaping () -> Void) {
+        self.onFailure = onFailure
         inSheet = true
         failed = false
         asked = url
         if prepared == url, switching == nil, webView.url == url, composer != nil {
-            ready = true
+            showAsked()
             return
         }
         ready = false
-        guard canSwitch else { return load(url, onFailure: {}) }
-        watch(url)
+        guard canSwitch else {
+            // Resting, loaded, but not known to be started: the ready script waits on X's page out of sight, which
+            // may get no time to run while it has never been shown. X is asked directly.
+            guard !webView.isLoading, webView.url == restingPage else { return load(url, onFailure: onFailure) }
+            Task {
+                let main = (try? await webView.evaluateJavaScript("Boolean(document.querySelector('[role=\"main\"]'))")) as? Bool
+                guard inSheet, asked == url, !ready else { return }
+                if main == true {
+                    started = true
+                    open(url, onFailure: onFailure)
+                } else {
+                    load(url, onFailure: onFailure)
+                }
+            }
+            return
+        }
+        if replies { watch(url) }
         let task = switchTo(url)
         Task {
             let done = await task.value
             // The watchdog may have loaded the page meanwhile, which also ends the switch.
             guard inSheet, asked == url, !ready, done || !webView.isLoading else { return }
-            if done { ready = true } else { loadPage(url) }
+            if done { showAsked() } else { loadPage(url) }
         }
     }
 
-    /// The sheet closed: back to X's empty composer, out of sight until the next reply, X staying started. What was
-    /// written is cleared first; if anything is left (a picture), the page is loaded instead.
+    /// The sheet closed: back to the resting page, out of sight until the next post or reply, X staying started (a
+    /// video playing stops). What was written in a reply is cleared first; if anything is left (a picture), the page
+    /// is loaded instead.
     func reset() {
         inSheet = false
         watchdog?.cancel()
         failed = false
         ready = false
         asked = nil
-        guard canSwitch else { return loadPage(Self.restingPage) }
-        let task = switchTo(Self.restingPage, clear: true)
+        guard canSwitch else { return loadPage(restingPage) }
+        let task = switchTo(restingPage, clear: replies)
         Task {
-            if await task.value == false, !inSheet { loadPage(Self.restingPage) }
+            if await task.value == false, !inSheet { loadPage(restingPage) }
         }
     }
 
@@ -593,9 +655,34 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     }
     const started = Date.now();
     go('/i/xpostgrid-blank');
+    if (target === '/i/xpostgrid-blank') return true;
     await pause(60);
     go(target);
     const replying = target.includes('in_reply_to');
+    // A post: its own post is on the page (its time links to it), the pictures in sight (pictures of people,
+    // photos, the reply box's) have come, and the page has been still for a moment; past three seconds, its own post
+    // is enough. X's "Something went wrong" instead: the page is loaded (see `open`).
+    const post = target.match(/^\/[^/]+\/status\/(\d+)/)?.[1];
+    let shape = '', still = 0;
+    while (post && Date.now() - started < 3000) {
+        await pause(40);
+        const main = document.querySelector('[role="main"]');
+        const own = document.querySelector(`article[data-testid="tweet"] a[href*="/status/${post}"]`);
+        if (!own) {
+            if (main && /出错了|出錯了|Something went wrong|Algo salió mal|問題が発生/.test(main.innerText)) return false;
+            continue;
+        }
+        const pictures = Array.from(main.querySelectorAll('img'))
+            .filter(image => image.getBoundingClientRect().top < innerHeight);
+        const next = [document.documentElement.scrollHeight, pictures.length, pictures.every(image => image.complete)].join();
+        if (next !== shape) {
+            shape = next;
+            still = Date.now();
+            continue;
+        }
+        if (pictures.every(image => image.complete) && Date.now() - still >= 150) return true;
+    }
+    if (post) return Boolean(document.querySelector(`article[data-testid="tweet"] a[href*="/status/${post}"]`));
     while (Date.now() - started < 2500) {
         await pause(30);
         if (!field()) continue;
@@ -624,11 +711,13 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let error = error as NSError
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
-        // The reply page loads out of sight too (resting, warming up): it says so only in its sheet, with Try Again.
+        // A kept page loads out of sight too (resting, warming up): it says so only in its sheet; for a reply with
+        // Try Again.
         if replies {
             if inSheet { failed = true }
             return
         }
+        if kept, !inSheet { return }
         ready = true
         onFailure()
     }
@@ -649,13 +738,13 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate {
 /// A post sheet with a page of its own, let go with the sheet.
 struct FreshPostSheet: View {
     let request: PostRequest
-    let maxHeight: CGFloat
+    let maxSize: CGSize
     let onFailure: () -> Void
     let close: () -> Void
     @StateObject private var page = PostPage()
 
     var body: some View {
-        PostSheet(request: request, page: page, maxHeight: maxHeight, onFailure: onFailure, close: close)
+        PostSheet(request: request, page: page, maxSize: maxSize, onFailure: onFailure, close: close)
     }
 }
 

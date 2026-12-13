@@ -112,6 +112,10 @@ struct Topic: Identifiable, Equatable {
 struct PostRequest: Identifiable {
     let id: String
     let url: URL
-    /// X's reply composer, shown in the reply page kept ready (see ReaderModel.replyPage).
-    var reply = false
+    /// The page the sheet shows it in: one of its own, or one kept started for posts or for replies (see
+    /// ReaderModel.postPage and replyPage).
+    var page: PostPage.Kind = .fresh
+
+    /// X's reply composer.
+    var reply: Bool { page == .reply }
 }

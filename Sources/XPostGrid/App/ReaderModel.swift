@@ -17,8 +17,11 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published var post: PostRequest?
     /// X's reply composer, in a page of its own that is kept: a reply opens in it in a sheet over the cards, at
     /// once, and X's page under the cards is left as it is. Started a little after launch.
+    /// A post, opened from a card, in a page of its own that is kept, like the reply page: X is not started again
+    /// for each one.
+    private(set) lazy var postPage = PostPage(kind: .post)
     private(set) lazy var replyPage: PostPage = {
-        let page = PostPage(replies: true)
+        let page = PostPage(kind: .reply)
         page.onReplySent = { [weak self] in self?.replySent() }
         return page
     }()
@@ -155,6 +158,7 @@ final class ReaderModel: NSObject, ObservableObject {
         #if DEBUG_PROBE
         DebugProbe.start(feed: webView)
         DebugProbe.replyPage = { [weak self] in self?.replyPage.webView }
+        DebugProbe.postPage = { [weak self] in self?.postPage.webView }
         #endif
     }
 
@@ -228,10 +232,10 @@ final class ReaderModel: NSObject, ObservableObject {
         path.range(of: #"^/[A-Za-z0-9_]+/status/\d+$"#, options: .regularExpression) != nil
     }
 
-    /// Opens an X page in the post sheet, unless the sheet is open already.
+    /// Opens an X page in the post sheet, unless the sheet is open already; a post in the page kept for posts.
     private func openInSheet(_ path: String, id: String? = nil) {
         guard post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
-        post = PostRequest(id: id ?? path, url: url)
+        post = PostRequest(id: id ?? path, url: url, page: Self.isPostPath(path) ? .post : .fresh)
     }
 
     func openPost(_ path: String) {
@@ -310,7 +314,7 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Opens X's reply composer for a card's post, in the reply page's sheet.
     func reply(to path: String) {
         guard post == nil, let url = Self.replyURL(path) else { return }
-        post = PostRequest(id: path + "/reply", url: url, reply: true)
+        post = PostRequest(id: path + "/reply", url: url, page: .reply)
     }
 
     /// The pointer is on a card's reply button: the reply page gets that reply ready out of sight.
@@ -331,11 +335,13 @@ final class ReaderModel: NSObject, ObservableObject {
         flashStatus(L("回复已发出", "Reply sent"))
     }
 
-    /// Starts X in the reply page, out of sight, so the first reply does not wait for it.
+    /// Starts X in the pages kept for posts and replies, out of sight, so the first post or reply does not wait.
     private func warmReplyPage() {
         Task {
             try? await Task.sleep(for: .seconds(8))
             if post?.reply != true, replyPage.webView.url == nil { replyPage.reset() }
+            try? await Task.sleep(for: .seconds(2))
+            if post?.page != .post, postPage.webView.url == nil { postPage.reset() }
         }
     }
 

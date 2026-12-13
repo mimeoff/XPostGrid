@@ -27,6 +27,9 @@ struct ContentView: View {
                 set: { model.sidebarVisible = $0 != .detailOnly })
     }
 
+    /// The most a post or reply sheet may take: the window, less a margin.
+    private var sheetSize: CGSize { CGSize(width: detailWidth - 80, height: detailHeight - 40) }
+
     var body: some View {
         NavigationSplitView(columnVisibility: columnVisibility) {
             Sidebar(model: model)
@@ -59,11 +62,12 @@ struct ContentView: View {
                                    for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in
-            if request.reply {
-                PostSheet(request: request, page: model.replyPage, maxHeight: detailHeight - 40,
+            switch request.page {
+            case .fresh:
+                FreshPostSheet(request: request, maxSize: sheetSize, onFailure: model.postFailed) { model.post = nil }
+            case .post, .reply:
+                PostSheet(request: request, page: request.reply ? model.replyPage : model.postPage, maxSize: sheetSize,
                           onFailure: model.postFailed) { model.post = nil }
-            } else {
-                FreshPostSheet(request: request, maxHeight: detailHeight - 40, onFailure: model.postFailed) { model.post = nil }
             }
         }
         // Offers the system download of a translation language pack the first time one is needed.
