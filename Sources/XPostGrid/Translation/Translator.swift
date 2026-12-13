@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 import Translation
 
 /// Translates post text into the system's language (see TranslationTarget): Apple's on-device Translation first,
@@ -70,6 +71,15 @@ final class PostTranslator {
     }
 
     /// X marks post text with BCP 47 tags such as "en", "ja" or "pt"; "in" is its legacy tag for Indonesian.
+    /// The language of a text X gives none for (a bio), as a tag such as "en" or "zh", if it can be told.
+    static func recognizedLanguage(of text: String) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let (language, confidence) = recognizer.languageHypotheses(withMaximum: 1).first, confidence >= 0.5,
+              language != .undetermined else { return nil }
+        return Locale.Language(identifier: language.rawValue).languageCode?.identifier
+    }
+
     private static func languageCode(_ language: String?) -> String? {
         guard let language = language?.lowercased(), !language.isEmpty else { return nil }
         if language == "in" { return "id" }

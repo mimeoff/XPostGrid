@@ -429,6 +429,20 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-car
     background: color-mix(in srgb, var(--reader-text) 12%, transparent);
 }
 
+#x-reader-panel .x-reader-person-translated {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--reader-accent);
+    background: color-mix(in srgb, var(--reader-accent) 14%, transparent);
+}
+
+#x-reader-panel .x-reader-person-translated:hover {
+    background: color-mix(in srgb, var(--reader-accent) 26%, transparent);
+}
+
 #x-reader-panel .x-reader-person-follow {
     all: unset;
     flex: none;
@@ -445,6 +459,19 @@ html.x-reader-notifications-page #x-reader-panel .x-reader-grid { --x-reader-car
 }
 
 #x-reader-panel .x-reader-person-follow:hover { opacity: .85; }
+
+/* Clicked, until X answers: dimmed, with no second click. */
+#x-reader-panel .x-reader-person-follow[data-pending] {
+    opacity: .45;
+    cursor: progress;
+    animation: x-reader-pending 1s ease-in-out infinite alternate;
+}
+
+@keyframes x-reader-pending { to { opacity: .25; } }
+
+@media (prefers-reduced-motion: reduce) {
+    #x-reader-panel .x-reader-person-follow[data-pending] { animation: none; }
+}
 
 #x-reader-panel .x-reader-person-follow[data-following="true"] {
     color: var(--reader-text);

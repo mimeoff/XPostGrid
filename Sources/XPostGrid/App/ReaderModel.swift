@@ -11,6 +11,8 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var navItems: [NavItem] = []
     /// The path of the X page shown, for the sidebar's selection.
     @Published private(set) var currentPath: String?
+    /// Someone's profile, opened from another page (a card of a person, a name in a post): back returns from it.
+    @Published private(set) var canGoBack = false
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
     @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
@@ -97,6 +99,7 @@ final class ReaderModel: NSObject, ObservableObject {
     private let translator = PostTranslator()
     private let handler = ScriptHandler()
     private var urlObservation: NSKeyValueObservation?
+    private var backObservation: NSKeyValueObservation?
     private var retriedStartup = false
     private var studioRequestUntil = Date.distantPast
     private var studioClick: (id: String, expires: Date)?
@@ -147,6 +150,9 @@ final class ReaderModel: NSObject, ObservableObject {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         urlObservation = webView.observe(\.url) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.updateNavigation() }
+        }
+        backObservation = webView.observe(\.canGoBack) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.updateNavigation() }
         }
         webView.load(URLRequest(url: Self.home))
@@ -546,11 +552,13 @@ final class ReaderModel: NSObject, ObservableObject {
         case "reader:translate":
             guard let text = args.first as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   text.count <= 5000 else { return ("", nil) }
-            let language = args.count > 1 ? args[1] as? String : nil
+            // A text X gives no language for (a bio) is told by the system's language recognition, or left as is.
+            let given = (args.count > 1 ? args[1] as? String : nil).flatMap { $0.isEmpty ? nil : $0 }
+            guard let language = given ?? PostTranslator.recognizedLanguage(of: text) else { return ("", nil) }
             do {
                 switch try await translator.translate(text, language: language) {
                 case .translated(let translation, let provider):
-                    return (["text": translation, "provider": provider], nil)
+                    return (["text": translation, "provider": provider, "language": language], nil)
                 case .none:
                     return ("", nil)
                 case .waitingForDownload:
@@ -559,7 +567,7 @@ final class ReaderModel: NSObject, ObservableObject {
                 }
             } catch {
                 #if DEBUG_PROBE
-                print("TRANSLATE-ERROR", language ?? "-", error)
+                print("TRANSLATE-ERROR", language, error)
                 fflush(stdout)
                 #endif
                 return (nil, "translation failed: \(error)")
@@ -638,6 +646,28 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
+    /// Goes back to the page this one was opened from (see canGoBack).
+    func goBack() {
+        if canGoBack { webView.goBack() }
+    }
+
+    /// X's pages that are not profiles (as timeline.js has them).
+    private static let xPages: Set<String> = ["home", "explore", "notifications", "messages", "search", "settings", "i",
+        "compose", "login", "logout", "signup", "tos", "privacy", "jobs", "hashtag", "intent", "share", "account",
+        "bookmarks", "lists", "communities", "premium", "jf", "grok", "chat"]
+
+    /// Someone else's profile, on any of its tabs (posts, replies, reposts, articles, media…); the signed-in
+    /// account's own, the sidebar's, is not.
+    private func isOthersProfile(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").map { $0.lowercased() }
+        guard let handle = parts.first, parts.count <= 2, !Self.xPages.contains(handle),
+              handle.range(of: #"^[a-z0-9_]{1,15}$"#, options: .regularExpression) != nil else { return false }
+        if parts.count == 2, !["with_replies", "reposts", "articles", "highlights", "superfollows", "media", "likes"]
+            .contains(parts[1]) { return false }
+        let own = navItems.first(where: \.profile)?.path.split(separator: "/").first?.lowercased()
+        return handle != own
+    }
+
     private func updateNavigation() {
         if startingUp, let url = webView.url, url.path != "/home", url.absoluteString != "about:blank" {
             startingUp = false
@@ -645,9 +675,11 @@ final class ReaderModel: NSObject, ObservableObject {
         guard isXURL(webView.url), let path = webView.url?.path else {
             active = nil
             currentPath = nil
+            canGoBack = false
             return
         }
         currentPath = path
+        canGoBack = webView.canGoBack && isOthersProfile(path)
         if path.hasPrefix("/notifications") {
             notices.clear()
             active = .notifications

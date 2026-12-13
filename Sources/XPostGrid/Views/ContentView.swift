@@ -85,6 +85,15 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if model.canGoBack {
+            ToolbarItem(placement: .navigation) {
+                Button(action: model.goBack) {
+                    Label(L("返回", "Back"), systemImage: "chevron.left")
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .help(L("返回（⌘[）", "Back (⌘[)"))
+            }
+        }
         if !model.topics.isEmpty {
             // The topic buttons carry their own glass, so the toolbar's shared capsule is left off.
             ToolbarItem(placement: .principal) {

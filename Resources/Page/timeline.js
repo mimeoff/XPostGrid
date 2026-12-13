@@ -325,6 +325,14 @@ function startReader() {
             menuOpenedAt = 0;
         }
         const overlay = composerOverlay || (menuOpenedAt > 0 && timeline);
+        // A menu or question that never came (or closed without changing the page) is let go of on time, not at
+        // the page's next change: the cards are not refreshed while it is up.
+        if (menuOpenedAt && !menuCheck) {
+            menuCheck = setTimeout(() => {
+                menuCheck = 0;
+                scheduleSync();
+            }, Math.max(50, menuOpenedAt + 1050 - Date.now()));
+        }
         document.documentElement.classList.toggle('x-reader-composer-open', overlay);
         if (!overlay) pauseCoveredVideos();
         if (overlay) {
@@ -400,7 +408,8 @@ function startReader() {
             for (const node of activePanel.querySelectorAll(selector)) {
                 if (people || articles) {
                     const person = readCell(node, people ? readPerson : readArticle);
-                    if (person) found.push({ node, key: person.path, person });
+                    // Where the person is on X's page, to bring them back for their button (see followFromCard).
+                    if (person) found.push({ node, key: person.path, person, pageY: node.getBoundingClientRect().top + window.scrollY });
                     continue;
                 }
                 if (themeChanged) dirtyCards.add(node);
@@ -444,6 +453,7 @@ function startReader() {
                     const existing = cards.get(key);
                     if (existing) {
                         existing.source = new WeakRef(node);
+                        existing.card.dataset.pageY = String(pageY);
                         if (existing.signature !== person.signature) {
                             existing.signature = person.signature;
                             (articles ? displayArticle : displayPerson)(existing.card, person);
@@ -455,6 +465,7 @@ function startReader() {
                             displayArticle(entry.card, person);
                         } else {
                             entry.card = makePersonCard(key, () => entry.source.deref());
+                            entry.card.dataset.pageY = String(pageY);
                             displayPerson(entry.card, person);
                         }
                         cards.set(key, entry);
@@ -1372,6 +1383,7 @@ function articleTeaser(copy, id) {
 
 // When a menu was last opened from a card; 0 when none is open.
 let menuOpenedAt = 0;
+let menuCheck = 0;
 // While a native card's button is being forwarded: where its menu should appear.
 let nativeAnchor = null;
 
@@ -1664,12 +1676,52 @@ function personCell(path, source) {
 // The card opens the profile; its button is X's own (following, unfollowing, which X asks about first, subscribing).
 function makePersonCard(path, sourceCell) {
     const card = makeWebCard('x-reader-person', 'link', event => {
+        if (event.target.closest('.x-reader-person-translated')) return togglePersonTranslation(card);
+        if (event.target.closest('.x-reader-person-follow')) return followFromCard(card, path, sourceCell());
         const cell = personCell(path, sourceCell());
-        const target = event.target.closest('.x-reader-person-follow') ? cell && personButton(cell) : cell;
-        if (target) target.click(); else goInPage(path);
+        if (cell) cell.click(); else goInPage(path);
     });
     card.dataset.xReaderKey = path;
     return card;
+}
+
+// A card's button clicks X's own in the person's cell. X keeps only the cells near what it shows on its page: one
+// it has let go is brought back by moving X's page to where it was, as for a post's buttons. Only if X does not
+// show the cell again does the profile open, with its button.
+// The button shows it is working at once, until X changes its own (the card is drawn anew from it) or in a few
+// seconds gives up. Following needs no more; X asks before unfollowing or cancelling a request, and subscribing
+// opens its own page, so for those its question shows over the cards.
+function followFromCard(card, path, source) {
+    const button = card.querySelector('.x-reader-person-follow');
+    if (button?.dataset.pending) return;
+    if (button) {
+        button.dataset.pending = 'true';
+        setTimeout(() => delete button.dataset.pending, 4000);
+    }
+    const started = Date.now();
+    let lastJump = 0;
+    const pageY = Number(card.dataset.pageY);
+    const look = () => {
+        const cell = personCell(path, source);
+        const target = cell && personButton(cell);
+        if (target) {
+            if (!/-follow$/.test(target.dataset.testid)) {
+                menuOpenedAt = Date.now();
+                document.documentElement.classList.add('x-reader-composer-open');
+            }
+            return target.click();
+        }
+        if (!Number.isFinite(pageY) || Date.now() - started > 6000) {
+            if (button) delete button.dataset.pending;
+            return goInPage(path);
+        }
+        if (Date.now() - lastJump > 1500) {
+            window.scrollTo({ top: Math.max(0, pageY - window.innerHeight / 2), behavior: 'instant' });
+            lastJump = Date.now();
+        }
+        setTimeout(look, 50);
+    };
+    look();
 }
 
 function displayPerson(card, person) {
@@ -1709,6 +1761,7 @@ function displayPerson(card, person) {
     if (person.bio) parts.push(el('div', 'x-reader-person-bio', person.bio));
     card.setAttribute('aria-label', L(`打开 ${person.name} 的主页`, `Open ${person.name}'s profile`));
     card.replaceChildren(...parts);
+    translateCard(card);
 }
 
 // One of one's own articles in X's list (a draft or a published one): its status and time, title and opening lines.
@@ -2154,6 +2207,7 @@ function toggleTranslation(note) {
 }
 
 function translateCard(card) {
+    if (card.classList.contains('x-reader-person')) return translatePerson(card);
     for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
         if (!needsTranslation(element)) continue;
         const original = element.textContent;
@@ -2166,6 +2220,65 @@ function translateCard(card) {
             pumpTranslations();
         }
     }
+}
+
+// A person's bio in another language than the system's is shown translated too. X does not say which language a
+// bio is in: the app tells (with the system's language recognition), and leaves one already in the system's
+// language as it is. Chinese is told here when it is the target, so most bios need not be asked about. The card has
+// no room for a note under the bio: a mark beside the handle tells it is translated, and switches to the original.
+const personTranslations = new WeakMap(); // card -> { original, result }
+
+function translatePerson(card) {
+    const bio = card.querySelector('.x-reader-person-bio');
+    const original = bio?.textContent || '';
+    if (!/\p{L}/u.test(original) || card.querySelector('.x-reader-person-translated')) return;
+    if (targetBase === 'zh' && /\p{Script=Han}/u.test(original) &&
+        !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(original)) return;
+    const cached = translationCache.get(original);
+    if (cached) {
+        showPersonTranslation(card, original, cached);
+    } else if (cached === undefined) {
+        translationCache.set(original, null);
+        translationQueue.push({ original, lang: '', card });
+        pumpTranslations();
+    }
+}
+
+function showPersonTranslation(card, original, result) {
+    const bio = card.querySelector('.x-reader-person-bio');
+    const handle = card.querySelector('.x-reader-person-handle');
+    if (!bio || !handle || bio.textContent !== original) return;
+    personTranslations.set(card, { original, result });
+    // Drawn anew when X changes the person (displayPerson), which takes the mark away with the rest.
+    if (!card.querySelector('.x-reader-person-translated')) {
+        const mark = el('span', 'x-reader-person-translated');
+        mark.setAttribute('role', 'button');
+        handle.append(mark);
+    }
+    renderPersonTranslation(card);
+}
+
+function renderPersonTranslation(card) {
+    const state = personTranslations.get(card);
+    const bio = card.querySelector('.x-reader-person-bio');
+    const mark = card.querySelector('.x-reader-person-translated');
+    if (!state || !bio || !mark) return;
+    const showOriginal = showingOriginal.has(state.original);
+    bio.textContent = showOriginal ? state.original : state.result.text;
+    const language = languageName(state.result.language);
+    const source = uiChinese
+        ? `由 ${state.result.provider} 翻译${language ? `（${language}）` : ''}`
+        : `Translated from ${language || 'another language'} by ${state.result.provider}`;
+    mark.textContent = showOriginal ? L('原文', 'Original') : L('译', 'Translated');
+    mark.title = showOriginal ? `${L('显示译文', 'Show translation')} · ${source}` : `${source} · ${L('显示原文', 'Show original')}`;
+}
+
+function togglePersonTranslation(card) {
+    const state = personTranslations.get(card);
+    if (!state) return;
+    if (showingOriginal.has(state.original)) showingOriginal.delete(state.original);
+    else showingOriginal.add(state.original);
+    renderPersonTranslation(card);
 }
 
 // Called when a translation language becomes available (e.g. Apple's language pack finished downloading).
@@ -2201,6 +2314,8 @@ function pumpTranslations() {
             }
             if (translationCache.size > 1000) translationCache.delete(translationCache.keys().next().value);
             translationCache.set(original, result);
+            // A person's card may be waiting to join the grid: it is ready for when it does.
+            if (card.classList.contains('x-reader-person')) return showPersonTranslation(card, original, result);
             if (!card.isConnected) return;
             for (const element of card.querySelectorAll('[data-testid="tweetText"]')) {
                 if (element.textContent === original && needsTranslation(element)) showTranslation(element, original, result);
