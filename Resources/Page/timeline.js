@@ -1841,11 +1841,17 @@ function readArticle(cell) {
     return article;
 }
 
-// The article opens in the app's detail window, as X's read-only preview (drafts and published ones alike); X's
-// editor is in X's menu for it (delete and so on too), opened by the card's button and placed by it.
+// A draft opens in X's editor, within X's page (laid out for the app, see timeline.css, with back to the list); a
+// published article in the app's detail window, as X's read-only preview. X's menu for it (focus mode, preview,
+// delete) is opened by the card's button and placed by it.
 function makeArticleCard(path, sourceCell) {
     const card = makeWebCard('x-reader-article', 'link', event => {
         const more = event.target.closest('.x-reader-article-more');
+        if (!more && card.dataset.published !== 'true') {
+            const link = liveCell(path, sourceCell(), readArticle, 'main [data-testid="cellInnerDiv"]')
+                ?.querySelector('a[href*="/compose/articles/edit/"]');
+            return link ? link.click() : goInPage(path);
+        }
         if (!more) return bridge.send('reader:open-article', path.replace(/\/$/, '') + '/preview');
         const button = liveCell(path, sourceCell(), readArticle, 'main [data-testid="cellInnerDiv"]')
             ?.querySelector('button[aria-label]');
@@ -1873,7 +1879,9 @@ function displayArticle(card, article) {
     meta.append(more);
     const parts = [meta, el('div', 'x-reader-article-title', article.title)];
     if (article.excerpt) parts.push(el('div', 'x-reader-article-excerpt', article.excerpt));
-    card.setAttribute('aria-label', L(`打开文章：${article.title}`, `Open article: ${article.title}`));
+    card.dataset.published = String(article.published);
+    card.setAttribute('aria-label', article.published ? L(`打开文章：${article.title}`, `Open article: ${article.title}`)
+        : L(`编辑草稿：${article.title}`, `Edit draft: ${article.title}`));
     card.replaceChildren(...parts);
 }
 
