@@ -14,8 +14,9 @@ struct NativeFeedView: View {
     var body: some View {
         let loadingFirstScreen = model.feed.posts.isEmpty && (!model.feed.status.isEmpty || model.startingUp)
         GeometryReader { geometry in
-            FeedCollection(model: model, cards: model.feed.posts, timeline: model.feed.timeline,
-                           topInset: geometry.safeAreaInsets.top, reduceMotion: reduceMotion)
+            FeedCollection(model: model, cards: model.feed.posts, profile: model.feed.profile,
+                           timeline: model.feed.timeline, topInset: geometry.safeAreaInsets.top,
+                           reduceMotion: reduceMotion)
                 // The cards scroll under the toolbar (the top inset keeps the first row clear of it), but start
                 // beside the sidebar: macOS 26's sidebar floats over the detail column, and the leading safe area
                 // is its width.
@@ -132,6 +133,7 @@ struct FeedGrid {
 private struct FeedCollection: NSViewRepresentable {
     let model: ReaderModel
     let cards: [FeedCard]
+    let profile: ProfileInfo?
     let timeline: String
     let topInset: CGFloat
     let reduceMotion: Bool
@@ -141,7 +143,8 @@ private struct FeedCollection: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
-        context.coordinator.update(cards: cards, timeline: timeline, topInset: topInset, reduceMotion: reduceMotion)
+        context.coordinator.update(cards: cards, profile: profile, timeline: timeline, topInset: topInset,
+                                   reduceMotion: reduceMotion)
     }
 
     static func dismantleNSView(_ view: NSScrollView, coordinator: FeedCollectionController) {
@@ -157,7 +160,10 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
     private let collectionView = NSCollectionView()
     private let layout = FeedColumnsLayout()
     private let measurer: CardMeasurer
+    private let headerMeasurer = ProfileHeaderMeasurer()
     private var cards: [FeedCard] = []
+    /// The profile whose posts these are, in a card above the columns.
+    private(set) var profile: ProfileInfo?
     private var timeline: String?
     private var reduceMotion = false
     /// Where the scrolling last changed direction; the toolbar hides or comes back once it has moved far enough.
@@ -183,6 +189,8 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
         collectionView.isSelectable = false
         collectionView.backgroundColors = [.clear]
         collectionView.register(CardItem.self, forItemWithIdentifier: CardItem.identifier)
+        collectionView.register(ProfileHeaderElement.self, forSupplementaryViewOfKind: ProfileHeaderElement.kind,
+                                withIdentifier: ProfileHeaderElement.identifier)
         scrollView.documentView = collectionView
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -199,7 +207,7 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
 
     // MARK: Updates
 
-    func update(cards new: [FeedCard], timeline: String, topInset: CGFloat, reduceMotion: Bool) {
+    func update(cards new: [FeedCard], profile: ProfileInfo?, timeline: String, topInset: CGFloat, reduceMotion: Bool) {
         self.reduceMotion = reduceMotion
         if scrollView.contentInsets.top != topInset {
             scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
@@ -207,6 +215,7 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
         if timeline != self.timeline {
             let switched = self.timeline != nil
             self.timeline = timeline
+            self.profile = profile
             cards = new
             arrivals = [:]
             layout.reset()
@@ -215,6 +224,15 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
             if switched { model.setToolbarHidden(false) }
             reportBottom()
             return
+        }
+        if profile != self.profile {
+            // The cards under it move with its height, keeping what is being read in place.
+            let anchor = anchorCard()
+            self.profile = profile
+            layout.invalidateLayout()
+            layout.compute()
+            showHeader()
+            keep(anchor)
         }
         guard new != cards else { return }
         let old = cards
@@ -240,6 +258,11 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
                         inserted.insert(IndexPath(item: offset, section: 0))
                         arrivals[id] = now
                     }
+                }
+                // A card that came in among the others (X's list had it above cards already here) moves the ones
+                // after it: they are given their columns again, so the cards read in X's order.
+                if let first = inserted.map(\.item).min(), first < new.count - inserted.count {
+                    layout.releaseColumns(of: new[first...].map(\.id))
                 }
                 collectionView.performBatchUpdates {
                     cards = new
@@ -304,6 +327,18 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
 
     func measure(_ card: FeedCard, width: CGFloat) -> CGFloat {
         measurer.height(of: card, width: width)
+    }
+
+    /// The profile card's height at the columns' width, none without a profile.
+    func headerHeight(width: CGFloat) -> CGFloat {
+        guard let profile else { return 0 }
+        return headerMeasurer.height(of: profile, model: model, width: width)
+    }
+
+    private func showHeader() {
+        let header = collectionView.supplementaryView(forElementKind: ProfileHeaderElement.kind,
+                                                      at: IndexPath(item: 0, section: 0)) as? ProfileHeaderElement
+        header?.show(profile, model: model, width: layout.headerFrame?.width ?? 0)
     }
 
     /// Cards not measured yet (far below what is on screen) are measured a few at a time while the feed is still,
@@ -389,6 +424,14 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
         let item = collectionView.makeItem(withIdentifier: CardItem.identifier, for: indexPath)
         if let item = item as? CardItem, indexPath.item < cards.count { item.show(cards[indexPath.item], model: model) }
         return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+                        at indexPath: IndexPath) -> NSView {
+        let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: ProfileHeaderElement.identifier,
+                                                        for: indexPath)
+        (view as? ProfileHeaderElement)?.show(profile, model: model, width: layout.headerFrame?.width ?? 0)
+        return view
     }
 
     func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem,
@@ -504,6 +547,8 @@ final class CardMeasurer {
 final class FeedColumnsLayout: NSCollectionViewLayout {
     weak var source: FeedCollectionController?
     private(set) var frames: [CGRect] = []
+    /// The profile card's place, above the columns; nil without one.
+    private(set) var headerFrame: CGRect?
     private(set) var contentHeight: CGFloat = 0
     /// The top of the highest card whose height is still an estimate.
     private(set) var firstEstimateY = CGFloat.infinity
@@ -515,6 +560,11 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
     private var estimates: [(card: FeedCard, width: CGFloat)] = []
 
     var hasEstimates: Bool { !estimates.isEmpty }
+
+    /// These cards go to the shortest column again, as if they had just come.
+    func releaseColumns(of ids: some Sequence<String>) {
+        for id in ids { column[id] = nil }
+    }
 
     func reset() {
         column = [:]
@@ -543,7 +593,10 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
         let visible = collectionView.visibleRect
         let measureTo = visible.maxY + max(visible.height, 600)
         let left = ((width - grid.contentWidth) / 2).rounded()
-        var tops = Array(repeating: grid.spacing, count: grid.count)
+        let header = source.headerHeight(width: grid.contentWidth)
+        headerFrame = header > 0 ? CGRect(x: left, y: grid.spacing, width: grid.contentWidth, height: header) : nil
+        let firstTop = grid.spacing + (header > 0 ? header + grid.spacing : 0)
+        var tops = Array(repeating: firstTop, count: grid.count)
         var frames: [CGRect] = []
         let cards = source.allCards
         frames.reserveCapacity(cards.count)
@@ -571,7 +624,7 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
         }
         self.frames = frames
         // Room at the end for the status line under the cards.
-        contentHeight = (tops.max() ?? grid.spacing) + 44
+        contentHeight = (tops.max() ?? firstTop) + 44
     }
 
     /// Measures the highest card that only has an estimate; false when there is none left.
@@ -590,6 +643,11 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
 
     override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
         var attributes: [NSCollectionViewLayoutAttributes] = []
+        if let headerFrame, headerFrame.intersects(rect),
+           let header = layoutAttributesForSupplementaryView(ofKind: ProfileHeaderElement.kind,
+                                                             at: IndexPath(item: 0, section: 0)) {
+            attributes.append(header)
+        }
         for (index, frame) in frames.enumerated() where frame.intersects(rect) {
             let item = NSCollectionViewLayoutAttributes(forItemWith: IndexPath(item: index, section: 0))
             item.frame = frame
@@ -603,6 +661,14 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
         let item = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
         item.frame = frames[indexPath.item]
         return item
+    }
+
+    override func layoutAttributesForSupplementaryView(ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+                                                       at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        guard elementKind == ProfileHeaderElement.kind, let headerFrame else { return nil }
+        let header = NSCollectionViewLayoutAttributes(forSupplementaryViewOfKind: elementKind, with: indexPath)
+        header.frame = headerFrame
+        return header
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
@@ -619,7 +685,9 @@ final class FeedColumnsLayout: NSCollectionViewLayout {
             height += CGFloat(lines) * 21
             if let photo = post.photos.first { height += textWidth / max(0.5, min(2.5, photo.aspect)) + 8 }
             if let video = post.video { height += textWidth / max(0.5, min(2.5, video.aspect)) + 8 }
-            if let link = post.link { height += (link.image == nil ? 0 : textWidth / max(1, link.aspect)) + 60 }
+            if let link = post.link {
+                height += (link.image == nil ? 0 : textWidth / max(1, link.aspect)) + (link.label == nil ? 60 : 110)
+            }
             if post.quote != nil { height += 110 }
             return total + height
         }

@@ -298,6 +298,11 @@ final class ReaderModel: NSObject, ObservableObject {
         send("reader:native-action", args)
     }
 
+    /// A control on the profile card, passed on to X's own (see reader:profile-action in timeline.js).
+    func profileAction(_ action: String) {
+        send("reader:profile-action", [action])
+    }
+
     /// A link in a native card: posts and other X pages open in the sheet, the rest in the default browser.
     func open(_ url: URL) {
         guard ["http", "https"].contains(url.scheme) else { return }
@@ -416,6 +421,11 @@ final class ReaderModel: NSObject, ObservableObject {
             post = PostRequest(id: path + "/reply", url: url)
         case "reader:open-post":
             if let path = args.first as? String { openPost(path) }
+        case "reader:open-link":
+            // A website on a web profile card.
+            guard let link = args.first as? String, link.count <= 2000, let url = URL(string: link),
+                  url.scheme == "https" else { return }
+            open(url)
         case "reader:open-article":
             // One's own article, in X's read-only preview.
             guard let path = args.first as? String,

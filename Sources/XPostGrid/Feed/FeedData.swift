@@ -11,8 +11,49 @@ struct Feed: Decodable, Equatable {
     /// The page's number for the message this came in (0 once it has been taken in).
     var seq = 0
     var posts: [FeedCard] = []
+    /// The profile whose posts these are, shown in a card of its own above them.
+    var profile: ProfileInfo?
 
-    private enum CodingKeys: String, CodingKey { case visible, overlay, status, timeline, session, seq, posts }
+    private enum CodingKeys: String, CodingKey { case visible, overlay, status, timeline, session, seq, posts, profile }
+}
+
+/// A profile as X's page shows it above its posts.
+struct ProfileInfo: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Hashable {
+        /// category, location, url, birthday, joined or other.
+        let kind: String
+        let text: String
+        /// For a website, X's link to it.
+        let url: String
+    }
+
+    struct Count: Decodable, Equatable {
+        let value: String
+        let label: String
+    }
+
+    struct Button: Decodable, Equatable {
+        /// edit, follow, following or pending.
+        let kind: String
+        let label: String
+    }
+
+    let handle: String
+    let name: String
+    /// The check mark's colour as "rgb(r, g, b)", empty without one.
+    let badge: String
+    let avatar: String
+    let banner: String
+    let bio: String
+    let items: [Item]
+    /// How many posts, as X words it ("368 帖子").
+    let posts: String
+    let following: Count?
+    let followers: Count?
+    /// The people one follows who follow this account, as X words it.
+    let known: String
+    let followsYou: String
+    let button: Button?
 }
 
 extension Feed {
@@ -25,6 +66,7 @@ extension Feed {
         session = try container.decodeIfPresent(String.self, forKey: .session) ?? ""
         seq = try container.decodeIfPresent(Int.self, forKey: .seq) ?? 0
         posts = try container.decode([FeedCard].self, forKey: .posts)
+        profile = try? container.decodeIfPresent(ProfileInfo.self, forKey: .profile)
     }
 }
 
@@ -65,11 +107,31 @@ struct FeedArchive {
                 if let old = cards[first] {
                     for post in old.members where positions[post.path] == first { positions[post.path] = nil }
                 }
+                var card = card
+                card.after = nil
                 cards[first] = card
                 for post in card.members { positions[post.path] = first }
             } else {
-                cards.append(card)
-                for post in card.members { positions[post.path] = cards.count - 1 }
+                // A new card goes where X has it: after the card before it, or first; one whose neighbour is not
+                // here goes at the end.
+                var card = card
+                let after = card.after
+                card.after = nil
+                let index: Int
+                if let after, after.isEmpty {
+                    index = 0
+                } else if let after, let previous = positions[after] {
+                    index = previous + 1
+                } else {
+                    index = cards.count
+                }
+                if index == cards.count {
+                    cards.append(card)
+                    for post in card.members { positions[post.path] = index }
+                } else {
+                    cards.insert(card, at: index)
+                    reindex()
+                }
             }
         }
         if cards.count > limit {
@@ -78,13 +140,17 @@ struct FeedArchive {
         }
         if removed {
             cards = cards.filter { $0 != nil }
-            positions = [:]
-            for (index, card) in cards.enumerated() {
-                for post in card?.members ?? [] { positions[post.path] = index }
-            }
+            reindex()
         }
         snapshot = cards.compactMap { $0 }
         return snapshot
+    }
+
+    private mutating func reindex() {
+        positions = [:]
+        for (index, card) in cards.enumerated() {
+            for post in card?.members ?? [] { positions[post.path] = index }
+        }
     }
 }
 
@@ -92,6 +158,9 @@ struct FeedArchive {
 struct FeedCard: Decodable, Equatable, Identifiable {
     let id: String
     let members: [FeedPost]
+    /// As the page sends a card: the card before it in X's order ("" when it is the first), so a new one goes in
+    /// its place. Not kept with the card.
+    var after: String?
 }
 
 struct FeedPost: Decodable, Equatable, Identifiable {
@@ -115,6 +184,9 @@ struct FeedPost: Decodable, Equatable, Identifiable {
         let image: String?
         let aspect: Double
         let title: String
+        /// For an X article: X's label for it ("文章"), and its opening lines under the title.
+        var label: String?
+        var excerpt: String?
     }
 
     struct Quote: Decodable, Equatable {

@@ -585,3 +585,176 @@ html.x-reader-native.x-reader-composer-open:not(.x-reader-web-cards-page) #x-rea
     opacity: 0;
     pointer-events: none;
 }
+
+/* A profile's own card above its posts: the banner, the picture over its lower edge with X's button across from it,
+   then name, handle, bio, details and counts. It spans the cards' width and has the cards' surface. */
+#x-reader-panel .x-reader-profile {
+    position: relative;
+    margin: 0 0 var(--x-reader-gap, 14px);
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--card-fill);
+    box-shadow: var(--card-shadow);
+    color: var(--reader-text);
+    padding-bottom: 16px;
+}
+
+#x-reader-panel .x-reader-profile[hidden] { display: none; }
+
+#x-reader-panel .x-reader-profile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--card-rim);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+}
+
+#x-reader-panel .x-reader-profile-banner {
+    height: clamp(110px, 33cqi, 200px);
+    background: linear-gradient(135deg, rgba(0, 111, 128, .35), rgba(0, 111, 128, .1));
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-profile-banner img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Narrow: the picture over the banner's edge with the button across from it, then who it is and the facts.
+   Wide: a strip of banner, and under it the picture, who it is, the facts and the button side by side. */
+#x-reader-panel .x-reader-profile { container: profile / inline-size; }
+
+#x-reader-panel .x-reader-profile-main {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: "avatar . button" "identity identity identity" "facts facts facts";
+    align-items: end;
+    gap: 10px 12px;
+    padding: 0 20px;
+}
+
+#x-reader-panel .x-reader-profile-avatar {
+    grid-area: avatar;
+    width: 96px;
+    height: 96px;
+    margin-top: -48px;
+    border-radius: 50%;
+    overflow: hidden;
+    border: 4px solid var(--reader-bg);
+    background: var(--reader-bg);
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-profile-avatar img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#x-reader-panel .x-reader-profile-identity { grid-area: identity; min-width: 0; }
+#x-reader-panel .x-reader-profile-facts { grid-area: facts; min-width: 0; }
+#x-reader-panel .x-reader-profile-button { grid-area: button; justify-self: end; }
+
+@container profile (min-width: 860px) {
+    #x-reader-panel .x-reader-profile-banner { height: 170px; }
+    #x-reader-panel .x-reader-profile-main {
+        grid-template-columns: auto minmax(0, 440px) minmax(0, 420px) 1fr auto;
+        grid-template-areas: "avatar identity facts . button";
+        align-items: start;
+        gap: 0 24px;
+        padding-top: 12px;
+    }
+    #x-reader-panel .x-reader-profile-avatar { width: 104px; height: 104px; margin-top: -64px; }
+    #x-reader-panel .x-reader-profile-facts { padding-top: 4px; }
+    #x-reader-panel .x-reader-profile-facts > :first-child { margin-top: 0; }
+}
+
+#x-reader-panel .x-reader-profile-button {
+    font: 600 14px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    padding: 9px 16px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--reader-text) 25%, transparent);
+    background: transparent;
+    color: var(--reader-text);
+    cursor: pointer;
+}
+
+#x-reader-panel .x-reader-profile-button[data-kind="follow"] {
+    background: var(--reader-text);
+    color: var(--reader-bg);
+    border-color: transparent;
+}
+
+#x-reader-panel .x-reader-profile-name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.2;
+}
+
+#x-reader-panel .x-reader-profile-name .x-reader-person-badge { width: 20px; height: 20px; flex: none; }
+
+#x-reader-panel .x-reader-profile-handle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+    color: color-mix(in srgb, var(--reader-text) 60%, transparent);
+}
+
+#x-reader-panel .x-reader-profile-posts::before { content: "·"; margin-right: 8px; }
+
+#x-reader-panel .x-reader-profile-bio {
+    margin-top: 8px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+#x-reader-panel .x-reader-profile-items {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    color: color-mix(in srgb, var(--reader-text) 60%, transparent);
+    font-size: 14px;
+}
+
+#x-reader-panel .x-reader-profile-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: inherit;
+    text-decoration: none;
+}
+
+#x-reader-panel a.x-reader-profile-item { color: var(--reader-accent); cursor: pointer; }
+#x-reader-panel .x-reader-profile-item svg { width: 16px; height: 16px; flex: none; }
+
+#x-reader-panel .x-reader-profile-counts {
+    display: flex;
+    gap: 18px;
+    margin-top: 8px;
+}
+
+#x-reader-panel .x-reader-profile-count,
+#x-reader-panel .x-reader-profile-known {
+    all: unset;
+    cursor: pointer;
+    font-size: 14px;
+    color: color-mix(in srgb, var(--reader-text) 60%, transparent);
+}
+
+#x-reader-panel .x-reader-profile-count b { color: var(--reader-text); margin-right: 4px; }
+#x-reader-panel .x-reader-profile-count:hover span,
+#x-reader-panel .x-reader-profile-known:hover { text-decoration: underline; }
+#x-reader-panel .x-reader-profile-known { display: block; margin-top: 8px; font-size: 13px; }

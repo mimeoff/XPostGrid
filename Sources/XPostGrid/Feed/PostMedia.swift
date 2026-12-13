@@ -56,11 +56,33 @@ struct LinkPreview: View {
                 MediaImage(media: .init(url: image, aspect: link.aspect))
                     .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10))
             }
-            Text(link.title)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
+            if let label = link.label {
+                // An X article: its label, its title and its opening lines.
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(label, systemImage: "doc.text")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    Text(link.title)
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let excerpt = link.excerpt, !excerpt.isEmpty {
+                        Text(excerpt)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
+            } else {
+                Text(link.title)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .padding(10)
+            }
         }
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
         .clipShape(.rect(cornerRadius: 10))

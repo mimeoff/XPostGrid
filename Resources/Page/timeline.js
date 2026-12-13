@@ -13,6 +13,15 @@ const peoplePage = path => /^\/i\/connect_people(?:\/|$)/.test(path) ||
     /^\/[A-Za-z0-9_]{1,15}\/(?:followers|following|verified_followers|followers_you_follow)\/?$/.test(path);
 // The list of one's own articles, drafts and published (X's editor, at /compose/articles/edit/…, is left as it is).
 const articlesPage = path => /^\/compose\/articles\/?$/.test(path);
+// First parts of X's paths that are pages of X's own, not accounts.
+const xPages = new Set(['home', 'explore', 'notifications', 'messages', 'search', 'settings', 'i', 'compose', 'login',
+    'logout', 'signup', 'tos', 'privacy', 'jobs', 'hashtag', 'intent', 'share', 'account', 'bookmarks', 'lists',
+    'communities', 'premium', 'jf', 'grok', 'chat']);
+// A profile with its posts, replies, reposts or articles (its media are a grid of pictures, left as X shows them).
+const profilePage = path => {
+    const match = /^\/([A-Za-z0-9_]{1,15})(?:\/(?:with_replies|reposts|articles|highlights|superfollows))?\/?$/.exec(path);
+    return Boolean(match) && !xPages.has(match[1].toLowerCase());
+};
 // Pages whose cards are web cards even while native cards are on: the app draws posts only.
 const webCardsPage = path => /^\/notifications(?:\/|$)/.test(path) || peoplePage(path) || articlesPage(path);
 if (xOrigins.includes(location.origin) && window === window.top) {
@@ -30,7 +39,12 @@ function startReader() {
     const loadStatus = document.createElement('p');
     loadStatus.className = 'x-reader-load-status';
     loadStatus.setAttribute('role', 'status');
-    panel.append(grid, loadStatus);
+    // A profile's own card above its posts (web cards; the native cards draw their own from the same reading).
+    const profileHeader = document.createElement('div');
+    profileHeader.className = 'x-reader-profile';
+    profileHeader.hidden = true;
+    let profile = null;
+    panel.append(profileHeader, grid, loadStatus);
     document.body.append(panel);
 
     let enabled = true;
@@ -102,7 +116,8 @@ function startReader() {
             return grid.insertBefore(card, list[low] || null);
         }
         const placed = i => {
-            const other = order[i].key && cards.get(order[i].key)?.card;
+            const key = order[i].key;
+            const other = key && (cards.get(key) || postGroups.get(key))?.card;
             return other !== card && other?.parentNode === grid ? other : null;
         };
         for (let i = index - 1; i >= 0; i--) {
@@ -289,7 +304,8 @@ function startReader() {
         document.documentElement.classList.toggle('x-reader-notifications-page', notifications);
         document.documentElement.classList.toggle('x-reader-people-page', people);
         document.documentElement.classList.toggle('x-reader-articles-page', articles);
-        const timeline = notifications || people || articles || /^\/home\/?$/.test(location.pathname);
+        const onProfile = profilePage(location.pathname);
+        const timeline = notifications || people || articles || onProfile || /^\/home\/?$/.test(location.pathname);
         // X can render the studio as a dialog over the timeline or as a standalone page.
         const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [data-testid="sheetDialog"], [data-testid="modal"]')).filter(node => node.getClientRects().length);
         // A reply or new-post composer opened over the timeline (/compose/...) is shown above the cards,
@@ -336,6 +352,7 @@ function startReader() {
             studioRows.add(row);
         }
 
+        syncProfile(onProfile && !studio.length);
         if (studio.length || !timeline) {
             publishToolbar(studio);
             panel.hidden = true;
@@ -420,11 +437,9 @@ function startReader() {
 
             // X's list keeps only part of itself on its page and places each item with a translateY of its own,
             // reusing and adding elements as it scrolls, so the elements' order is not always the list's: the
-            // notifications, people and articles are put in the list's order before their cards are placed.
-            if (webCardsPage(location.pathname)) {
-                for (const item of found) item.listY = listPosition(item.node);
-                found.sort((a, b) => a.listY - b.listY);
-            }
+            // items are put in the list's order before their cards are placed.
+            for (const item of found) item.listY = listPosition(item.node);
+            found.sort((a, b) => a.listY - b.listY);
 
             // The previous post in X's order, so a reply drawn as connected to it joins the same card.
             let previous;
@@ -500,7 +515,7 @@ function startReader() {
                     entry.card = makeCard(entry);
                     cards.set(key, entry);
                     cardsAdded++;
-                    grid.append(entry.card);
+                    placeCard(entry.card, found, index);
                     cardSizes.observe(entry.card, { box: 'border-box' });
                 }
                 let member = entry.members.find(item => item.path === key);
@@ -641,6 +656,8 @@ function startReader() {
             sentCards.session = feedSession;
         }
         const posts = [];
+        // Each card the app does not have yet says which card comes before it, so the app keeps X's order.
+        let previousId = null;
         if (visible) {
             for (const card of grid.children) {
                 if (!card.classList.contains('x-reader-card') || card.classList.contains('x-reader-notification')) continue;
@@ -648,21 +665,24 @@ function startReader() {
                     .map(cachedNativePost);
                 const id = members[0]?.path;
                 if (!id) continue;
+                const after = previousId;
+                previousId = id;
                 const sent = sentCards.get(id);
                 if (sent && sent.members.length === members.length && sent.members.every((member, index) => member === members[index])) {
                     continue;
                 }
                 const json = JSON.stringify(members);
                 sentCards.set(id, { members, json });
-                if (sent?.json !== json) posts.push({ id, members });
+                if (sent?.json !== json) posts.push({ id, members, after: after || '' });
             }
         }
+        const shownProfile = visible && profile ? profile : null;
         const state = JSON.stringify({ visible, overlay, status: loadStatus.textContent || '', timeline: timelineKey || '',
-            session: feedSession });
+            session: feedSession, profile: shownProfile?.signature || '' });
         if (!posts.length && state === lastPayload) return;
         lastPayload = state;
         bridge.send('reader:posts', JSON.stringify({ visible, overlay, status: loadStatus.textContent || '',
-            timeline: timelineKey || '', session: feedSession, seq: ++sentSeq, posts }));
+            timeline: timelineKey || '', session: feedSession, seq: ++sentSeq, posts, profile: shownProfile }));
     }
 
     bridge.on('reader:native-resync', () => {
@@ -725,6 +745,18 @@ function startReader() {
         } catch {
             return;
         }
+        nativePosts = new WeakMap();
+        publishNativeSoon();
+    });
+    document.addEventListener('xpostgrid:covers', event => {
+        try {
+            for (const [id, cover] of Object.entries(JSON.parse(event.detail))) {
+                if (typeof cover?.url === 'string') articleCovers.set(id, cover);
+            }
+        } catch {
+            return;
+        }
+        if (articleCovers.size > 5000) articleCovers.delete(articleCovers.keys().next().value);
         nativePosts = new WeakMap();
         publishNativeSoon();
     });
@@ -909,6 +941,37 @@ function startReader() {
         if (document.querySelector('header[role="banner"]')) return goInPage(wanted[0]);
         bridge.send('reader:nav-load', wanted[0]);
     });
+    // The profile shown, read again on every sync and written only when it changed.
+    function syncProfile(on) {
+        const next = on ? readProfile() : null;
+        if ((next?.signature || '') === (profile?.signature || '')) return;
+        profile = next;
+        profileHeader.hidden = !profile;
+        if (profile) displayProfile(profileHeader, profile); else profileHeader.replaceChildren();
+        publishNativeSoon();
+    }
+
+    // The profile card's controls are X's own: its button (edit, follow, unfollow, which X asks about first),
+    // the lists of who it follows and who follows it, and its pictures.
+    bridge.on('reader:profile-action', (_event, action) => {
+        const target = profileControl(action);
+        if (!target) return;
+        if (action === 'button') {
+            menuOpenedAt = Date.now();
+            document.documentElement.classList.add('x-reader-composer-open');
+        }
+        target.click();
+    });
+    profileHeader.addEventListener('click', event => {
+        const control = event.target.closest('[data-x-reader-profile-action]');
+        if (!control) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const action = control.dataset.xReaderProfileAction;
+        if (action === 'url') return bridge.send('reader:open-link', control.dataset.url);
+        profileControl(action)?.click();
+    });
+
     bridge.on('reader:compose', () => {
         const button = document.querySelector('[data-testid="SideNav_NewTweet_Button"]');
         if (button) button.click();
@@ -1147,6 +1210,8 @@ function textRuns(element) {
 
 // Video files of posts by post id, collected from X's API responses by a script in X's page (native app only).
 const postVideos = new Map();
+// Post id -> its X article's cover { url, aspect }, from X's API responses.
+const articleCovers = new Map();
 // Profile pictures by lowercased handle, from the same responses.
 const postAvatars = new Map();
 
@@ -1250,9 +1315,39 @@ function nativePost(copy) {
             image: linkImage || null,
             aspect: linkBounds?.height > 0 ? linkBounds.width / linkBounds.height : 1.91,
             title: link.innerText.split('\n').map(part => part.trim()).filter(Boolean).slice(0, 3).join('\n')
-        } : null,
+        } : articleTeaser(copy, copy.dataset.xReaderPath.split('/').pop()),
         quote,
         actions
+    };
+}
+
+// An X article in a post (X marks it with an "Article" picture, and a cover when it has one): its cover, title and
+// opening lines, for the native card's link preview. X's own label for it is kept.
+const articleLabels = /^(文章|Article|Artículo|Artigo|記事|기사|Статья|Artikel)$/i;
+function articleTeaser(copy, id) {
+    const cover = copy.querySelector('[data-testid="article-cover-image"]');
+    const mark = Array.from(copy.querySelectorAll('[aria-label]'))
+        .find(node => articleLabels.test(node.getAttribute('aria-label').trim()));
+    if (!mark && !cover) return null;
+    // The article's block: the largest one around the mark that holds neither the author nor the buttons.
+    let block = mark || cover;
+    while (block.parentElement && block.parentElement !== copy &&
+        !block.parentElement.querySelector('[data-testid="User-Name"], [data-testid="reply"]')) {
+        block = block.parentElement;
+    }
+    const label = mark?.getAttribute('aria-label').trim() || L('文章', 'Article');
+    const lines = block.innerText.split('\n').map(line => line.trim()).filter(line => line && line !== label);
+    if (!lines.length) return null;
+    // X's page shows the cover only once it is seen: the one from X's API is there before.
+    const image = cover?.querySelector('img');
+    const bounds = image?.getBoundingClientRect();
+    const known = articleCovers.get(id);
+    return {
+        image: image?.src || known?.url || null,
+        aspect: bounds?.height > 0 ? bounds.width / bounds.height : known?.aspect || 5 / 2,
+        title: lines[0].slice(0, 200),
+        label,
+        excerpt: lines.slice(1).join(' ').slice(0, 400)
     };
 }
 
@@ -1678,6 +1773,178 @@ function makeNewArticleCard() {
     card.setAttribute('aria-label', label);
     card.append(el('div', 'x-reader-article-plus', '+'), el('div', 'x-reader-article-new-label', label));
     return card;
+}
+
+// The profile on X's page: its pictures, name and handle, bio, details, counts and X's button, read for the
+// reader's own profile card. None until X has its name there.
+function profileColumnControls(column) {
+    return Array.from(column.querySelectorAll('a[href], button')).filter(node =>
+        !node.closest('[data-testid="cellInnerDiv"], [data-testid="UserCell"], article, [role="tablist"]'));
+}
+
+function profileLink(column, handle, end) {
+    const path = ('/' + handle + end).toLowerCase();
+    return profileColumnControls(column).find(node => node.matches('a[href]') &&
+        URL.parse(node.href)?.pathname.toLowerCase() === path);
+}
+
+function profileButton(column) {
+    return profileColumnControls(column).find(node => node.matches('[data-testid="editProfileButton"], ' +
+        '[data-testid$="-follow"], [data-testid$="-unfollow"], [data-testid$="-cancel"]'));
+}
+
+function profileControl(action) {
+    const column = document.querySelector('[data-testid="primaryColumn"]');
+    const handle = location.pathname.split('/')[1];
+    if (!column || !handle) return null;
+    if (action === 'button') return profileButton(column);
+    const ends = { following: '/following', followers: '/verified_followers', known: '/followers_you_follow',
+        avatar: '/photo', banner: '/header_photo' };
+    if (!ends[action]) return null;
+    return profileLink(column, handle, ends[action]) ||
+        (action === 'followers' ? profileLink(column, handle, '/followers') : null);
+}
+
+function readProfile() {
+    const column = document.querySelector('[data-testid="primaryColumn"]');
+    const nameBox = column?.querySelector('[data-testid="UserName"]');
+    const handle = location.pathname.split('/')[1];
+    if (!nameBox || !handle) return null;
+    const nameText = personText(nameBox);
+    const at = nameText.toLowerCase().lastIndexOf('@' + handle.toLowerCase());
+    const name = (at > 0 ? nameText.slice(0, at) : nameText).replace(/\s+/g, ' ').trim();
+    if (!name) return null;
+    const count = link => {
+        if (!link) return null;
+        const text = link.innerText.replace(/\s+/g, ' ').trim();
+        const match = /^([\d.,]+\s*[万亿KMBkmb]?)\s*(.*)$/.exec(text);
+        return match ? { value: match[1].trim(), label: match[2] } : { value: '', label: text };
+    };
+    const kinds = { UserProfessionalCategory: 'category', UserLocation: 'location', UserUrl: 'url',
+        UserBirthdate: 'birthday', UserJoinDate: 'joined' };
+    const items = Array.from(column.querySelector('[data-testid="UserProfileHeader_Items"]')?.children || [])
+        .map(item => {
+            const link = item.matches('a[href]') ? item : item.querySelector('a[href]');
+            const about = link && /\/about$/.test(URL.parse(link.href)?.pathname || '');
+            const kind = kinds[item.dataset.testid] || (about ? 'joined' : 'other');
+            return { kind, text: item.innerText.replace(/\s+/g, ' ').trim(),
+                url: kind === 'url' && link ? link.href : '' };
+        })
+        .filter(item => item.text).slice(0, 6);
+    const button = profileButton(column);
+    const buttonKind = !button ? '' : button.dataset.testid === 'editProfileButton' ? 'edit'
+        : /-unfollow$/.test(button.dataset.testid) ? 'following' : /-cancel$/.test(button.dataset.testid) ? 'pending' : 'follow';
+    const badge = nameBox.querySelector('svg[data-testid="icon-verified"]');
+    const heading = column.querySelector('h2[role="heading"]')?.parentElement?.innerText.split('\n').map(line => line.trim());
+    const result = {
+        handle,
+        name,
+        badge: badge ? getComputedStyle(badge).color : '',
+        avatar: profileLink(column, handle, '/photo')?.querySelector('img')?.src || '',
+        banner: profileLink(column, handle, '/header_photo')?.querySelector('img')?.src || '',
+        bio: personText(column.querySelector('[data-testid="UserDescription"]')).slice(0, 600),
+        items,
+        posts: heading?.length > 1 ? heading[heading.length - 1].slice(0, 40) : '',
+        following: count(profileLink(column, handle, '/following')),
+        followers: count(profileLink(column, handle, '/verified_followers') || profileLink(column, handle, '/followers')),
+        known: profileLink(column, handle, '/followers_you_follow')?.innerText.replace(/\s+/g, ' ').trim().slice(0, 160) || '',
+        followsYou: nameBox.querySelector('[data-testid="userFollowIndicator"]')?.innerText.trim() || '',
+        button: button ? { kind: buttonKind, label: button.innerText.trim().slice(0, 40) } : null
+    };
+    result.signature = JSON.stringify(result);
+    return result;
+}
+
+const profileItemIcons = {
+    category: 'M7 3h10v3h4v14H3V6h4V3zm2 3h6V5H9v1zM5 8v10h14V8H5z',
+    location: 'M12 2a7 7 0 0 1 7 7c0 5-7 13-7 13S5 14 5 9a7 7 0 0 1 7-7zm0 4.5A2.5 2.5 0 1 0 12 11.5 2.5 2.5 0 0 0 12 6.5z',
+    url: 'M10.6 13.4a1 1 0 0 1 0-1.4l3.5-3.5a1 1 0 1 1 1.4 1.4L12 13.4a1 1 0 0 1-1.4 0zM8.5 16.9l-1.4-1.4 3-3-1.4-1.4-3 3a3 3 0 0 0 4.2 4.2l3-3-1.4-1.4-3 3zm7-9.8 1.4 1.4-3 3 1.4 1.4 3-3a3 3 0 0 0-4.2-4.2l-3 3 1.4 1.4 3-3z',
+    birthday: 'M12 3c1 1.2 1.5 2.2 1.5 3a1.5 1.5 0 0 1-3 0c0-.8.5-1.8 1.5-3zM5 10h14v4H5zm1 5h12v6H6z',
+    joined: 'M7 2h2v2h6V2h2v2h3v17H4V4h3V2zm-1 7v10h12V9H6z',
+    other: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z'
+};
+
+// The web profile card: the banner, the picture over its edge, X's button, name and handle, bio, details and counts.
+function displayProfile(header, profile) {
+    const banner = el('div', 'x-reader-profile-banner');
+    banner.dataset.xReaderProfileAction = 'banner';
+    if (profile.banner) {
+        const image = el('img');
+        image.src = profile.banner;
+        image.alt = '';
+        banner.append(image);
+    }
+    const avatar = el('div', 'x-reader-profile-avatar');
+    avatar.dataset.xReaderProfileAction = 'avatar';
+    if (profile.avatar) {
+        const image = el('img');
+        image.src = profile.avatar;
+        image.alt = '';
+        avatar.append(image);
+    }
+    const name = el('div', 'x-reader-profile-name');
+    name.append(el('span', '', profile.name));
+    if (profile.badge) {
+        const badge = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        badge.setAttribute('viewBox', '0 0 22 22');
+        badge.setAttribute('class', 'x-reader-person-badge');
+        badge.style.color = profile.badge;
+        badge.innerHTML = '<path fill="currentColor" d="M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816zM9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4.794 1.347 1.246z"/>';
+        name.append(badge);
+    }
+    const handle = el('div', 'x-reader-profile-handle', '@' + profile.handle);
+    if (profile.followsYou) handle.append(el('span', 'x-reader-person-follows-you', profile.followsYou));
+    if (profile.posts) handle.append(el('span', 'x-reader-profile-posts', profile.posts));
+    // Who it is, and the facts about it: side by side under the banner on a wide card (see timeline.css).
+    const identity = el('div', 'x-reader-profile-identity');
+    identity.append(name, handle);
+    if (profile.bio) identity.append(el('div', 'x-reader-profile-bio', profile.bio));
+    const facts = el('div', 'x-reader-profile-facts');
+    const parts = [];
+    if (profile.items.length) {
+        const items = el('div', 'x-reader-profile-items');
+        for (const item of profile.items) {
+            const node = el(item.url ? 'a' : 'span', 'x-reader-profile-item');
+            const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            icon.setAttribute('viewBox', '0 0 24 24');
+            icon.innerHTML = `<path fill="currentColor" d="${profileItemIcons[item.kind] || profileItemIcons.other}"/>`;
+            node.append(icon, el('span', '', item.text));
+            if (item.url) {
+                node.href = item.url;
+                node.dataset.xReaderProfileAction = 'url';
+                node.dataset.url = item.url;
+            }
+            items.append(node);
+        }
+        parts.push(items);
+    }
+    const counts = el('div', 'x-reader-profile-counts');
+    for (const [key, value] of [['following', profile.following], ['followers', profile.followers]]) {
+        if (!value) continue;
+        const link = el('button', 'x-reader-profile-count');
+        link.type = 'button';
+        link.dataset.xReaderProfileAction = key;
+        link.append(el('b', '', value.value), el('span', '', value.label));
+        counts.append(link);
+    }
+    if (counts.childElementCount) parts.push(counts);
+    if (profile.known) {
+        const known = el('button', 'x-reader-profile-known', profile.known);
+        known.type = 'button';
+        known.dataset.xReaderProfileAction = 'known';
+        parts.push(known);
+    }
+    facts.append(...parts);
+    const main = el('div', 'x-reader-profile-main');
+    main.append(avatar, identity, facts);
+    if (profile.button) {
+        const button = el('button', 'x-reader-profile-button', profile.button.label);
+        button.type = 'button';
+        button.dataset.kind = profile.button.kind;
+        button.dataset.xReaderProfileAction = 'button';
+        main.append(button);
+    }
+    header.replaceChildren(banner, main);
 }
 
 function notificationLink(node) {

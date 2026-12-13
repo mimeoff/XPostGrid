@@ -50,7 +50,8 @@ let bridgeScript = """
 
 /// Adds a stylesheet to X pages once the document exists.
 /// Runs in X's own page: X's API responses carry each post's video files (the page itself only has a temporary
-/// blob: address), so they are collected from there and handed to the reader's script as a DOM event.
+/// blob: address), profile pictures and article covers, so they are collected from there and handed to the
+/// reader's script as DOM events.
 let videoScript = #"""
 (() => {
     const pick = info => {
@@ -65,6 +66,8 @@ let videoScript = #"""
         // Profile pictures by handle: X renders a post's picture a moment after the post, so a post copied at once
         // (and gone from X's page before the picture came) would have none.
         const avatars = {};
+        // An X article's cover by its post's id: the page loads it only once it is seen, and X's page is not.
+        const covers = {};
         const walk = (node, depth) => {
             if (!node || typeof node !== 'object' || depth > 80) return;
             if (Array.isArray(node)) {
@@ -75,6 +78,14 @@ let videoScript = #"""
             const avatar = node.avatar?.image_url || node.legacy?.profile_image_url_https;
             if (typeof handle === 'string' && typeof avatar === 'string' && avatar.startsWith('https://')) {
                 avatars[handle.toLowerCase()] = avatar;
+            }
+            const cover = node.article?.article_results?.result?.cover_media?.media_info;
+            if (typeof node.rest_id === 'string' && typeof cover?.original_img_url === 'string' &&
+                cover.original_img_url.startsWith('https://')) {
+                covers[node.rest_id] = {
+                    url: cover.original_img_url,
+                    aspect: cover.original_img_height > 0 ? cover.original_img_width / cover.original_img_height : null
+                };
             }
             const media = node.extended_entities?.media;
             if (typeof node.id_str === 'string' && Array.isArray(media)) {
@@ -94,6 +105,9 @@ let videoScript = #"""
         walk(data, 0);
         if (Object.keys(found).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:videos', { detail: JSON.stringify(found) }));
+        }
+        if (Object.keys(covers).length) {
+            document.dispatchEvent(new CustomEvent('xpostgrid:covers', { detail: JSON.stringify(covers) }));
         }
         if (Object.keys(avatars).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:avatars', { detail: JSON.stringify(avatars) }));
