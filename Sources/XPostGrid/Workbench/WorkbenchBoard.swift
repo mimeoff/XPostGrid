@@ -1,10 +1,10 @@
 import Foundation
 import SwiftUI
 
-/// What is on the workbench, where posts sent from the timeline are dealt with: the inbox (`queue`) of posts waiting,
+/// What is on the workbench, where posts sent from the timeline are dealt with: the queue of posts waiting,
 /// the cards on the desk being read, in order, each with where it stands, and what became of the posts dealt with
-/// (kept, put off till later, done). A post is in one place at a time: placing it takes it out of the inbox; dealing
-/// with it takes it off the desk (kept or done), or back to the end of the inbox (later).
+/// (kept, put off till later, done). A post is in one place at a time: placing it takes it out of the queue; dealing
+/// with it takes it off the desk (kept or done), or back to the end of the queue (later).
 ///
 /// The cards stand in a masonry: columns of one width, as many as `width` holds, centred in it, each card in the
 /// column that ended highest when it was placed. Every card's height is known before it is placed (measured), so
@@ -44,7 +44,7 @@ final class WorkbenchBoard: ObservableObject {
     @Published private(set) var seen: [QueuedPost] = []
     private var seenIDs = Set<String>()
 
-    /// The posts dealt with: kept or done (a post put off is back in the inbox).
+    /// The posts dealt with: kept or done (a post put off is back in the queue).
     var dealtWith: Int { kept.count + doneCount }
     /// Every post on the workbench this session: waiting, on the desk, or dealt with.
     var total: Int { queue.count + cards.count + dealtWith }
@@ -100,14 +100,14 @@ final class WorkbenchBoard: ObservableObject {
         relayout()
     }
 
-    /// Takes a waiting post out of the inbox and places it on the desk at once, ahead of the rest.
+    /// Takes a waiting post out of the queue and places it on the desk at once, ahead of the rest.
     func placeNow(_ id: String) {
         guard let index = queue.firstIndex(where: { $0.id == id }) else { return }
         queue.insert(queue.remove(at: index), at: 0)
         placeNext()
     }
 
-    /// Drops a waiting post from the inbox, unread.
+    /// Drops a waiting post from the queue, unread.
     func discard(_ id: String) {
         queue.removeAll { $0.id == id }
     }

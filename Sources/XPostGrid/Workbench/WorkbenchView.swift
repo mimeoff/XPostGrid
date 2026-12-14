@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The workbench, shown over X's home page from the sidebar: where posts sent from the timeline are dealt with. Down
-/// the right, the inbox of posts waiting (InboxColumn); in the middle, the desk, a masonry of the posts being read,
-/// dealt in from the inbox one at a time while there is room in view or just below it (when it opens, and as it is
+/// the right, the queue of posts waiting (QueueColumn); in the middle, the desk, a masonry of the posts being read,
+/// dealt in from the queue one at a time while there is room in view or just below it (when it opens, and as it is
 /// scrolled); along the top, in the title bar's band, how far they have been dealt with (WorkbenchHeader). Under the
-/// pointer a card offers what can become of it: kept, later (back to the inbox's end), opened in X, or done; each
+/// pointer a card offers what can become of it: kept, later (back to the queue's end), opened in X, or done; each
 /// takes it off the desk, and the next comes in.
 ///
 /// Only the cards near what is in view are drawn (a screen above it to a screen below): the board keeps where every
@@ -37,12 +37,11 @@ struct WorkbenchView: View {
                     .frame(height: Self.headerHeight)
                 desk
             }
-            .background { DottedBackdrop(scrolled: visibleTop).ignoresSafeArea() }
-            Rectangle().fill(.separator).frame(width: 1).ignoresSafeArea()
-            InboxColumn(board: board)
-                .background { InboxBackdrop().ignoresSafeArea() }
+            // The queue lies on the same ground as the desk, with no ground or rule of its own.
+            QueueColumn(board: board)
         }
         .ignoresSafeArea(edges: .top)
+        .background { DottedBackdrop(scrolled: visibleTop).ignoresSafeArea() }
         .background(PostMeasure(board: board))
         .task(id: room) {
             // Once the window has stopped laying itself out (its size settles over the first moments), and once the
@@ -74,6 +73,7 @@ struct WorkbenchView: View {
             .frame(maxWidth: .infinity, minHeight: board.contentHeight, maxHeight: board.contentHeight, alignment: .topLeading)
             .padding(Self.margin)
         }
+        .scrollIndicators(.never)
         // The cards fade out at the desk's top and bottom edges rather than being cut off.
         .mask {
             VStack(spacing: 0) {
@@ -166,7 +166,7 @@ private struct PlacedCardView: View {
     private var actions: some View {
         HStack(spacing: 2) {
             action("star", L("收藏", "Keep"), tint: .yellow) { resolve(.kept) }
-            action("clock", L("稍后再看：放回收件箱末尾", "Later: back to the inbox's end"), tint: .orange) { resolve(.later) }
+            action("clock", L("稍后再看：放回队列末尾", "Later: back to the queue's end"), tint: .orange) { resolve(.later) }
             action("arrow.up.right", L("在 X 打开", "Open in X"), tint: .accentColor) { openPost(card.post.id) }
             action("checkmark", L("完成", "Done"), tint: .green) { resolve(.done) }
         }
@@ -202,15 +202,6 @@ private struct CardActionButton: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help(name)
-    }
-}
-
-/// The inbox's ground: a shade apart from the desk's.
-private struct InboxBackdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        colorScheme == .dark ? Color(red: 0.082, green: 0.086, blue: 0.098) : Color(red: 0.965, green: 0.969, blue: 0.976)
     }
 }
 

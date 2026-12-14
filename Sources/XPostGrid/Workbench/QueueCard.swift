@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// One post waiting in the inbox, small: the author's picture and name, when it was posted, and the first line of
-/// what they wrote. As wide as the inbox, one height.
+/// One post waiting in the queue, small: the author's picture and name, when it was posted, and the first line of
+/// what they wrote. As wide as the queue, one height.
 struct QueueCard: View {
     static let height: CGFloat = 60
 
