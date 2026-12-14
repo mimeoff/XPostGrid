@@ -56,6 +56,12 @@ function startReader() {
     let timelineKey = '';
     let scheduled = false;
     let loadTimer;
+    // Loads are spaced out: X's page is scrolled for the cards, and rapid, regular scrolling through many screens
+    // is traffic no reader makes (and counts views of posts nobody saw). A load starts at least this long after the
+    // last one ended.
+    const loadGap = 3000;
+    let lastLoadEnded = 0;
+    let gapTimer;
     let loading = false;
     // True from the moment X routes to /compose/ over the cards until its last dialog has gone.
     let composerOverlay = false;
@@ -425,6 +431,10 @@ function startReader() {
             timelineKey = nextKey;
             timelineStarted = Date.now();
             finishLoading();
+            // A new timeline loads at once; the gap is between loads of the same one.
+            lastLoadEnded = 0;
+            clearTimeout(gapTimer);
+            gapTimer = undefined;
             cardSizes.disconnect();
             cards.clear();
             postGroups.clear();
@@ -945,6 +955,7 @@ function startReader() {
 
     function finishLoading() {
         clearTimeout(loadTimer);
+        if (loading) lastLoadEnded = Date.now();
         loading = false;
         loadStatus.textContent = '';
     }
@@ -958,9 +969,9 @@ function startReader() {
         const before = window.scrollY;
         // X still fetches posts in response to scrolling its original timeline. X keeps the posts of about four
         // screens above its view on its page and the copies are made from those, so with the native cards (whose
-        // columns take many posts a screen) the page moves on by more than a screen at a time, and sooner: one
-        // screen every half second held the cards to about one new post a second.
-        const step = nativeMode ? window.innerHeight * 2.5 : Math.max(window.innerHeight * 0.85, 400);
+        // columns take many posts a screen) the page moves on by more than a screen at a time. It moves at a
+        // reader's pace, not as fast as X renders: about two screens a second at most.
+        const step = nativeMode ? window.innerHeight * 1.5 : Math.max(window.innerHeight * 0.85, 400);
         window.scrollBy({ top: step, behavior: 'instant' });
         scheduleSync();
         if (window.scrollY === before) {
@@ -982,11 +993,17 @@ function startReader() {
             loadTimer = setTimeout(wait, 250);
             return;
         }
-        loadTimer = setTimeout(() => advanceTimeline(stepsLeft - 1), nativeMode ? 200 : 500);
+        loadTimer = setTimeout(() => advanceTimeline(stepsLeft - 1), nativeMode ? 700 : 500);
     }
 
     function loadWhenNearBottom() {
         if (loading || revealQueue.length || panel.hidden || cards.size === 0 || !nearBottom()) return;
+        const wait = lastLoadEnded + loadGap - Date.now();
+        if (wait > 0) {
+            // Tried again once the gap has passed, in case nothing else asks by then.
+            if (!gapTimer) gapTimer = setTimeout(() => { gapTimer = undefined; loadWhenNearBottom(); }, wait);
+            return;
+        }
         loading = true;
         // X's page may have been following cards further up; X fetches more only at the end of its timeline. It goes
         // on from the last post copied, not straight to the end: X keeps only the posts near its view on its page,
@@ -998,7 +1015,7 @@ function startReader() {
             : peoplePage(location.pathname) ? L('正在加载更多用户…', 'Loading more people…')
             : location.pathname.startsWith('/notifications')
             ? L('正在加载更多通知…', 'Loading more notifications…') : L('正在加载更多帖子…', 'Loading more posts…');
-        advanceTimeline(nativeMode ? 12 : 5);
+        advanceTimeline(nativeMode ? 6 : 5);
     }
 
     panel.addEventListener('scroll', loadWhenNearBottom, { passive: true });
