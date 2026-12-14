@@ -143,12 +143,72 @@ let videoScript = #"""
     };
     const relevant = url => typeof url === 'string' && /\/i\/api\/|\/graphql\//.test(url);
 
+    // People and their ties to the signed-in account, for the app's record of who follows it and whom it follows
+    // (RelationStore.swift): X's lists of an account's followers, verified followers and following, and a profile as
+    // X loads it. Each person says whether they follow the viewer and whether the viewer follows them.
+    const relationLists = { Followers: 'followers', Following: 'following', BlueVerifiedFollowers: 'verified' };
+    const person = user => {
+        const handle = user?.core?.screen_name || user?.legacy?.screen_name;
+        if (typeof user?.rest_id !== 'string' || typeof handle !== 'string') return null;
+        const sees = user.relationship_perspectives || {};
+        const bool = (...values) => { const value = values.find(item => typeof item === 'boolean'); return value ?? null; };
+        const count = (...values) => values.find(item => Number.isFinite(item)) ?? null;
+        return {
+            id: user.rest_id,
+            handle,
+            name: String(user.core?.name || user.legacy?.name || ''),
+            avatar: String(user.avatar?.image_url || user.legacy?.profile_image_url_https || ''),
+            bio: String(user.profile_bio?.description ?? user.legacy?.description ?? ''),
+            blue: Boolean(user.is_blue_verified),
+            verified: Boolean(user.verification?.verified || user.legacy?.verified),
+            protected: Boolean(user.privacy?.protected ?? user.legacy?.protected),
+            followers: count(user.relationship_counts?.followers, user.legacy?.followers_count),
+            following: count(user.relationship_counts?.following, user.legacy?.friends_count),
+            followsViewer: bool(sees.followed_by, user.legacy?.followed_by),
+            viewerFollows: bool(sees.following, user.legacy?.following)
+        };
+    };
+    const relations = (data, url) => {
+        const operation = /\/graphql\/[^/?]+\/(\w+)/.exec(url || '')?.[1];
+        const list = relationLists[operation];
+        if (!list && operation !== 'UserByScreenName') return;
+        let variables = {};
+        try { variables = JSON.parse(new URL(url).searchParams.get('variables') || '{}'); } catch {}
+        const users = [];
+        if (list) {
+            const walk = (node, depth) => {
+                if (!node || typeof node !== 'object' || depth > 40) return;
+                if (Array.isArray(node)) return node.forEach(item => walk(item, depth + 1));
+                if (typeof node.entryId === 'string' && node.entryId.startsWith('user-')) {
+                    const found = person(node.content?.itemContent?.user_results?.result);
+                    if (found) users.push(found);
+                    return;
+                }
+                for (const key in node) walk(node[key], depth + 1);
+            };
+            walk(data, 0);
+        } else {
+            const found = person(data?.data?.user?.result);
+            if (found) users.push(found);
+        }
+        if (!users.length) return;
+        document.dispatchEvent(new CustomEvent('xpostgrid:relations', { detail: JSON.stringify({
+            list: list || 'profile',
+            owner: typeof variables.userId === 'string' ? variables.userId : null,
+            first: !variables.cursor,
+            users
+        }) }));
+    };
+
     const fetch = window.fetch;
     window.fetch = function (...args) {
         const result = fetch.apply(this, args);
         result.then(response => {
             if (relevant(response.url) && (response.headers.get('content-type') || '').includes('json')) {
-                response.clone().json().then(scan, () => {});
+                response.clone().json().then(data => {
+                    scan(data);
+                    relations(data, response.url);
+                }, () => {});
             }
         }, () => {});
         return result;
@@ -159,8 +219,11 @@ let videoScript = #"""
         this.addEventListener('load', () => {
             try {
                 if (!relevant(this.responseURL)) return;
-                if (this.responseType === 'json') scan(this.response);
-                else if (this.responseType === '' || this.responseType === 'text') scan(JSON.parse(this.responseText));
+                const data = this.responseType === 'json' ? this.response
+                    : this.responseType === '' || this.responseType === 'text' ? JSON.parse(this.responseText) : null;
+                if (!data) return;
+                scan(data);
+                relations(data, this.responseURL);
             } catch {}
         });
         return send.apply(this, args);

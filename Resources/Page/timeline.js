@@ -851,6 +851,13 @@ function startReader() {
         nativePosts = new WeakMap();
         publishNativeSoon();
     });
+    // Followers and following of an account, from X's responses (see PageScripts.swift), passed on to the app with
+    // the page they came on: the app keeps those of the signed-in account.
+    document.addEventListener('xpostgrid:relations', event => {
+        if (typeof event.detail === 'string' && event.detail.length < 4_000_000) {
+            bridge.send('reader:relations', event.detail, location.pathname);
+        }
+    });
     document.addEventListener('xpostgrid:avatars', event => {
         let added = false;
         try {

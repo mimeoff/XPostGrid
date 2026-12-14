@@ -6,6 +6,26 @@ import WebKit
 @MainActor
 final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var topics: [Topic] = []
+    /// The signed-in account's followers and following, recorded as X's lists of them pass by.
+    let relations = RelationStore()
+    /// The relations tab of the account's own profile is shown, over the profile's posts.
+    @Published private(set) var relationsShown = false
+    static let relationsTopic = "native:relations"
+
+    /// The signed-in account's handle, from X's navigation.
+    var ownHandle: String? {
+        navItems.first(where: \.profile)?.path.split(separator: "/").first.map(String.init)
+    }
+
+    /// The topics in the toolbar: X's, and on the account's own profile the relations tab after them.
+    var shownTopics: [Topic] {
+        guard let path = currentPath, isOwnProfile(path), !topics.isEmpty else { return topics }
+        let base = relationsShown
+            ? topics.map { Topic(id: $0.id, label: $0.label, selected: false, group: $0.group, description: $0.description) }
+            : topics
+        return base + [Topic(id: Self.relationsTopic, label: L("关系", "Relations"), selected: relationsShown, group: nil,
+                             description: L("关注者、正在关注、互相关注的统计和分类", "Followers, following and mutuals, counted and sorted"))]
+    }
     @Published private(set) var moreItems: [String] = []
     /// X's own left navigation, as the page last read it.
     @Published private(set) var navItems: [NavItem] = []
@@ -215,12 +235,18 @@ final class ReaderModel: NSObject, ObservableObject {
 
     func selectTopic(_ id: String) {
         guard isXURL(webView.url) else { return }
+        if id == Self.relationsTopic {
+            relationsShown = true
+            return
+        }
+        relationsShown = false
         if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
         send("reader:topic-select", [id])
     }
 
     /// Opens a sidebar item, within X's page through its own link (see `go`).
     func open(_ item: NavItem) {
+        relationsShown = false
         if item.profile { return go(.profile) }
         if let destination = Destination.allCases.first(where: { $0.paths.contains(item.path) }) { return go(destination) }
         guard isXURL(webView.url) else { return }
@@ -456,6 +482,10 @@ final class ReaderModel: NSObject, ObservableObject {
         let args = body["args"] as? [Any] ?? []
 
         switch channel {
+        case "reader:relations":
+            guard let json = args.first as? String, let path = args.dropFirst().first as? String,
+                  let own = ownHandle else { return }
+            relations.record(json: json, path: path, own: own)
         case "reader:topics":
             guard let items = args.first as? [[String: Any]], items.count <= 80 else { return }
             topics = items.compactMap { item in
@@ -693,6 +723,28 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
+    /// Opens a person's profile from the relations tab, within X's page.
+    func openProfile(_ handle: String) {
+        guard handle.range(of: #"^[A-Za-z0-9_]{1,15}$"#, options: .regularExpression) != nil else { return }
+        relationsShown = false
+        send("reader:nav-select", [["/" + handle]])
+    }
+
+    /// Opens one of the account's own lists (followers, verified_followers, following) to record more of it.
+    func openOwnList(_ list: String) {
+        guard let own = ownHandle, ["followers", "verified_followers", "following"].contains(list) else { return }
+        relationsShown = false
+        send("reader:nav-select", [["/\(own)/\(list)"]])
+    }
+
+    /// The signed-in account's profile, on any of its tabs.
+    private func isOwnProfile(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").map { $0.lowercased() }
+        guard let own = ownHandle?.lowercased(), parts.first == own, parts.count <= 2 else { return false }
+        return parts.count == 1 || ["with_replies", "reposts", "articles", "highlights", "superfollows", "media", "likes"]
+            .contains(parts[1])
+    }
+
     /// A path of the signed-in account's (its profile, or one of its posts).
     private func isOwn(_ path: String) -> Bool {
         guard let own = navItems.first(where: \.profile)?.path.split(separator: "/").first?.lowercased() else { return false }
@@ -749,6 +801,7 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         let previous = currentPath
         currentPath = path
+        if relationsShown, !isOwnProfile(path) { relationsShown = false }
         if Self.isStudioHome(path) || navItems.contains(where: { $0.path == path })
             || Destination.allCases.contains(where: { $0.url?.path == path }) {
             fromStudio = false

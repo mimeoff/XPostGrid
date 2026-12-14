@@ -3,3 +3,7 @@
 .DS_Store
 .env
 .env.*
+# Local databases (the relations record lives in ~/Library, never in the repo).
+*.sqlite
+*.sqlite-*
+*.db

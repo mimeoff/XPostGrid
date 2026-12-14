@@ -21,7 +21,7 @@ struct TopicBar: View {
                 // the selected topic bled into the buttons beside it), so the buttons sit further apart than that.
                 GlassEffectContainer(spacing: 0) {
                     HStack(spacing: 10) {
-                        ForEach(model.topics) { topic in
+                        ForEach(model.shownTopics) { topic in
                             TopicButton(topic: topic) { model.selectTopic(topic.id) }
                                 .id(topic.id)
                         }
@@ -42,14 +42,14 @@ struct TopicBar: View {
                 canScrollForward = value[0] + value[1] < value[2] - 1
             }
             .mask(edgeFade)
-            .onChange(of: model.topics.first(where: \.selected)?.id, initial: true) { _, id in
+            .onChange(of: model.shownTopics.first(where: \.selected)?.id, initial: true) { _, id in
                 guard let id else { return }
                 withAnimation(.smooth) { scrollPosition.scrollTo(id: id, anchor: .center) }
             }
             if canScrollBack || canScrollForward {
                 arrow("chevron.right", enabled: canScrollForward) { scroll(by: 1) }
                 Menu {
-                    ForEach(model.topics) { topic in
+                    ForEach(model.shownTopics) { topic in
                         Toggle(topic.label, isOn: Binding(get: { topic.selected },
                                                           set: { _ in model.selectTopic(topic.id) }))
                     }
@@ -63,7 +63,7 @@ struct TopicBar: View {
                 .help(L("全部专题", "All topics"))
             }
         }
-        .animation(.smooth(duration: 0.2), value: model.topics)
+        .animation(.smooth(duration: 0.2), value: model.shownTopics)
         .animation(.smooth(duration: 0.2), value: canScrollBack || canScrollForward)
     }
 

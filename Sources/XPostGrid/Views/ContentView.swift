@@ -44,12 +44,18 @@ struct ContentView: View {
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 1)
                 }
+                if model.relationsShown {
+                    RelationsView(model: model, store: model.relations)
+                        .transition(.opacity)
+                        .zIndex(model.feed.overlay ? 0 : 2)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 NoticeStack(center: model.notices, open: model.openNotice, reply: model.replyToNotice)
             }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))
+            .animation(.smooth(duration: 0.2), value: model.relationsShown)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {
                     detailWidth = $0.width
                     detailHeight = $0.height
@@ -58,7 +64,7 @@ struct ContentView: View {
                 .navigationSubtitle(model.status)
                 .toolbar { toolbar }
                 // Only the native cards scroll in the app, so the web views always keep the toolbar.
-                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled ? .hidden : .visible,
+                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled && !model.relationsShown ? .hidden : .visible,
                                    for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in
