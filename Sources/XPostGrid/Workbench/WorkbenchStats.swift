@@ -66,18 +66,16 @@ struct WorkbenchStats: Equatable {
     }
 }
 
-/// The workbench's bar along the top, in the title bar's band where the toolbar was: how far the posts have been
-/// dealt with (a ring, and how many were kept, put off and done), and what the posts seen add up to.
+/// The workbench's bar along the top, in the title bar's band where the toolbar was: its name, and what the posts
+/// seen add up to.
 struct WorkbenchHeader: View {
     @ObservedObject var board: WorkbenchBoard
 
     var body: some View {
-        let stats = WorkbenchStats(passed: board.seen, placed: board.total, queued: board.queue.count)
+        let stats = WorkbenchStats(passed: board.seen, placed: board.cards.count, queued: board.queue.count)
         HStack(spacing: 16) {
             Text(L("工作台", "Workbench"))
                 .font(.title3.weight(.semibold))
-            progress
-            outcomes
             Spacer(minLength: 12)
             if stats.passed > 0 {
                 SeenSummary(stats: stats)
@@ -85,59 +83,8 @@ struct WorkbenchHeader: View {
         }
         .lineLimit(1)
         .monospacedDigit()
-        .animation(.smooth(duration: 0.25), value: board.dealtWith)
         .animation(.smooth(duration: 0.25), value: stats)
         .contentTransition(.numericText())
-    }
-
-    /// The posts dealt with, of every post on the workbench.
-    private var progress: some View {
-        let total = board.total, done = board.dealtWith
-        return HStack(spacing: 7) {
-            ZStack {
-                Circle().stroke(Color.primary.opacity(0.12), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: total == 0 ? 0 : CGFloat(done) / CGFloat(total))
-                    .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 15, height: 15)
-            (Text(L("已处理 ", "Dealt with ")).foregroundStyle(.secondary)
-                + Text("\(done)").fontWeight(.semibold)
-                + Text(" / \(total)").foregroundStyle(.secondary))
-                .font(.callout)
-        }
-        .help(L("收藏或完成的帖子 / 工作台上的全部帖子", "Posts kept or done / every post on the workbench"))
-    }
-
-    private var outcomes: some View {
-        HStack(spacing: 6) {
-            OutcomeChip(symbol: "star.fill", count: board.kept.count, tint: .yellow, name: L("收藏", "Kept"))
-            OutcomeChip(symbol: "clock", count: board.laterCount, tint: .orange, name: L("稍后", "Later"))
-            OutcomeChip(symbol: "checkmark", count: board.doneCount, tint: .green, name: L("完成", "Done"))
-        }
-    }
-}
-
-private struct OutcomeChip: View {
-    let symbol: String
-    let count: Int
-    let tint: Color
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(count > 0 ? tint : Color.secondary)
-            Text("\(count)")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(count > 0 ? .primary : .secondary)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(Color.primary.opacity(0.06), in: .capsule)
-        .help(name)
     }
 }
 

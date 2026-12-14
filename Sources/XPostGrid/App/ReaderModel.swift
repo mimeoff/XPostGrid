@@ -452,6 +452,16 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Tells the page whether the cards are near their end, so it loads more. Being near the end is also sent again
     /// (at most every 1.5 s) when the cards grow or a load ends while the end is still in view: otherwise the page
     /// would stop once a page of posts was not enough to move the end out of view.
+    /// The workbench's desk and queue, filled from the home timeline.
+    let workbench = WorkbenchBoard()
+
+    /// The workbench asks for more of the home timeline while its queue runs low (and stops asking when it has
+    /// enough, or closes): X's hidden page loads more at its reader's pace, as for the native feed's end.
+    func workbenchNeedsMore(_ more: Bool) {
+        guard !more || (workbenchShown && currentPath == "/home") else { return }
+        nativeScrolled(nearBottom: more)
+    }
+
     func nativeScrolled(nearBottom: Bool) {
         let repeated = nearBottom && nearBottom == self.nearBottom
         if repeated, Date().timeIntervalSince(nearBottomSent) < 1.5 { return }
@@ -603,8 +613,8 @@ final class ReaderModel: NSObject, ObservableObject {
             let loadEnded = !self.feed.status.isEmpty && feed.status.isEmpty
             // Nothing that is shown changed (e.g. only cards that were the same again): the feed is left alone.
             if feed != self.feed { self.feed = feed }
-            // Development: the workbench works with real posts from the home timeline (see DevPostCache).
-            if feed.visible, currentPath == "/home" { DevPostCache.record(feed.posts) }
+            // The workbench's queue fills from the home timeline.
+            if feed.visible, currentPath == "/home" { workbench.receive(feed.posts) }
             if loadEnded, nearBottom == true {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))

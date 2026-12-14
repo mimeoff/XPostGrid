@@ -1,10 +1,9 @@
 import Foundation
 import SwiftUI
 
-/// What is on the workbench, where posts sent from the timeline are dealt with: the queue of posts waiting,
-/// the cards on the desk being read, in order, each with where it stands, and what became of the posts dealt with
-/// (kept, put off till later, done). A post is in one place at a time: placing it takes it out of the queue; dealing
-/// with it takes it off the desk (kept or done), or back to the end of the queue (later).
+/// What is on the workbench: the queue of the home timeline's posts still waiting, in X's order, and the cards on
+/// the desk, in order, each with where it stands. Placing a post takes it out of the queue. Posts come in as the
+/// home timeline's page shows them (see `receive`); each comes once.
 ///
 /// The cards stand in a masonry: columns of one width, as many as `width` holds, centred in it, each card in the
 /// column that ended highest when it was placed. Every card's height is known before it is placed (measured), so
@@ -24,30 +23,18 @@ final class WorkbenchBoard: ObservableObject {
     static let gap: CGFloat = 24
     static var columnWidth: CGFloat { WorkbenchCard.width }
 
-    // Until posts can be sent from the timeline: the home timeline's posts kept for development, or made-up ones
-    // until some are kept.
-    @Published var queue: [QueuedPost] = DevPostCache.queued.isEmpty ? QueuedPost.samples : DevPostCache.queued
+    @Published private(set) var queue: [QueuedPost] = []
+    /// Every post that has come in, wherever it is now (queued, on the desk, dropped), so none comes twice.
+    private var known = Set<String>()
     @Published private(set) var cards: [Card] = []
     /// Each post's height as a card, measured before it is placed (see WorkbenchView's measuring).
     @Published private(set) var heights: [String: CGFloat] = [:]
     /// How tall the cards stand, from the top of the first to the bottom of the lowest.
     @Published private(set) var contentHeight: CGFloat = 0
 
-    /// What can become of a post on the desk.
-    enum Outcome { case kept, later, done }
-
-    /// The posts kept, in the order they were.
-    @Published private(set) var kept: [QueuedPost] = []
-    @Published private(set) var doneCount = 0
-    @Published private(set) var laterCount = 0
     /// The posts whose cards have been scrolled past (read, or at least seen), in that order, each once.
     @Published private(set) var seen: [QueuedPost] = []
     private var seenIDs = Set<String>()
-
-    /// The posts dealt with: kept or done (a post put off is back in the queue).
-    var dealtWith: Int { kept.count + doneCount }
-    /// Every post on the workbench this session: waiting, on the desk, or dealt with.
-    var total: Int { queue.count + cards.count + dealtWith }
 
     /// The width the masonry has; setting another lays the cards out again (more or fewer columns).
     private(set) var width: CGFloat = 0
@@ -60,8 +47,32 @@ final class WorkbenchBoard: ObservableObject {
         if heights[id] != height { heights[id] = height }
     }
 
-    /// Whether every queued post has been measured, so it can be placed.
-    var queueMeasured: Bool { queue.allSatisfy { heights[$0.id] != nil } }
+    /// Whether the next post to be placed has been measured, so it can be.
+    var nextMeasured: Bool { queue.first.map { heights[$0.id] != nil } ?? false }
+
+    /// Takes in the home timeline's cards, as its page sends them (all it holds, each time): posts not seen before
+    /// join the end of the queue, in X's order; a post still queued takes X's latest version of it (its counts, a
+    /// picture that came late), and is measured again if it changed. A card's posts (a thread) come in one by one.
+    func receive(_ cards: [FeedCard]) {
+        var queue = self.queue
+        var index = Dictionary(uniqueKeysWithValues: queue.enumerated().map { ($1.id, $0) })
+        for card in cards {
+            for post in card.members where post.author != nil && !post.path.isEmpty {
+                let queued = QueuedPost(feed: post)
+                if known.contains(post.path) {
+                    if let at = index[post.path], queue[at] != queued {
+                        queue[at] = queued
+                        heights[post.path] = nil
+                    }
+                    continue
+                }
+                known.insert(post.path)
+                index[post.path] = queue.count
+                queue.append(queued)
+            }
+        }
+        if queue != self.queue { self.queue = queue }
+    }
 
     /// Where the next card would go: the top of the column that ends highest.
     var nextTop: CGFloat { bottoms.min() ?? 0 }
@@ -84,20 +95,6 @@ final class WorkbenchBoard: ObservableObject {
         }
         updateContentHeight()
         return true
-    }
-
-    /// Deals with a card on the desk: takes it off, and the cards after it close up.
-    func resolve(_ id: String, as outcome: Outcome) {
-        guard let index = cards.firstIndex(where: { $0.id == id }) else { return }
-        let post = cards.remove(at: index).post
-        switch outcome {
-        case .kept: kept.append(post)
-        case .done: doneCount += 1
-        case .later:
-            queue.append(post)
-            laterCount += 1
-        }
-        relayout()
     }
 
     /// Takes a waiting post out of the queue and places it on the desk at once, ahead of the rest.

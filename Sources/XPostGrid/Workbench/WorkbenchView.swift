@@ -1,22 +1,23 @@
 import SwiftUI
 
-/// The workbench, shown over X's home page from the sidebar: where posts sent from the timeline are dealt with. Down
-/// the right, the queue of posts waiting (QueueColumn); in the middle, the desk, a masonry of the posts being read,
-/// dealt in from the queue one at a time while there is room in view or just below it (when it opens, and as it is
-/// scrolled); along the top, in the title bar's band, how far they have been dealt with (WorkbenchHeader). Under the
-/// pointer a card offers what can become of it: kept, later (back to the queue's end), opened in X, or done; each
-/// takes it off the desk, and the next comes in.
+/// The workbench, shown over X's home page from the sidebar. Down the right, the queue of posts sent from the
+/// timeline (QueueColumn); in the middle, the desk, a masonry of posts dealt in from the queue one at a time while
+/// there is room in view or just below it (when it opens, and as it is scrolled); along the top, in the title bar's
+/// band, what the posts seen add up to (WorkbenchHeader).
 ///
 /// Only the cards near what is in view are drawn (a screen above it to a screen below): the board keeps where every
 /// card stands, so the rest take no views, no laying out and no pictures, however many there are.
 struct WorkbenchView: View {
-    var openPost: (String) -> Void = { _ in }
+    @ObservedObject var board: WorkbenchBoard
+    /// Asks for more of the home timeline (true) while the queue runs low, or stops asking (false).
+    var needsMore: (Bool) -> Void = { _ in }
     /// Whether the window's buttons sit over the workbench's top left corner (the sidebar is hidden).
     var windowButtonsOver = true
+    /// The queue keeps at least this many posts waiting while the workbench is open.
+    private static let lowWater = 12
 
     static let headerHeight: CGFloat = 52
 
-    @StateObject private var board = WorkbenchBoard()
     /// The room the cards have on screen: the desk's width and height, the margins left out.
     @State private var room: CGSize = .zero
     /// Once the queued posts have been measured (their heights), and cards can be dealt.
@@ -44,20 +45,32 @@ struct WorkbenchView: View {
         .background { DottedBackdrop(scrolled: visibleTop).ignoresSafeArea() }
         .background(PostMeasure(board: board))
         .task(id: room) {
-            // Once the window has stopped laying itself out (its size settles over the first moments), and once the
-            // queued posts have been measured.
+            // Once the window has stopped laying itself out (its size settles over the first moments).
             guard room.width > 0, room.height > 0 else { return }
             if !ready {
                 try? await Task.sleep(for: .milliseconds(300))
-                for _ in 0..<20 where !board.queueMeasured {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
                 guard !Task.isCancelled else { return }
                 ready = true
             }
             deal()
         }
-        // A card dealt with leaves room: the next comes in.
+        // Posts coming in from the timeline, and measured, may be dealt at once.
+        .onChange(of: board.queue.count) { deal() }
+        .onChange(of: board.heights.count) { deal() }
+        .onChange(of: board.queue.count < Self.lowWater, initial: true) { _, low in needsMore(low) }
+        .onDisappear { needsMore(false) }
+        .overlay {
+            if board.cards.isEmpty && board.queue.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(L("正在从首页时间线载入帖子…", "Loading posts from the home timeline…"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        // A card put on the desk from the queue may leave the next place in view: the next comes in.
         .onChange(of: board.cards.count) { deal() }
     }
 
@@ -66,7 +79,7 @@ struct WorkbenchView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(board.cards(from: visibleTop - Self.margin - room.height,
                                     to: visibleBottom - Self.margin + room.height)) { card in
-                    PlacedCardView(board: board, card: card, openPost: openPost)
+                    PlacedCardView(card: card)
                 }
             }
             // As wide as the desk (the board centres its columns in it), as tall as the cards stand.
@@ -120,88 +133,22 @@ extension WorkbenchView {
     }
 
     private var needsCard: Bool {
-        guard !board.queue.isEmpty, room.height > 0 else { return false }
+        guard board.nextMeasured, room.height > 0 else { return false }
         return Self.margin + board.nextTop < visibleBottom + room.height / 4
     }
 }
 
-/// One card on the desk, at its place. Under the pointer it offers what can become of it, along its top right:
-/// kept, later, opened in X, done. A card dealt a moment ago grows in; one coming back near what is in view as the
-/// desk scrolls is simply there; one dealt with shrinks away.
+/// One card on the desk, at its place. A card dealt a moment ago grows in; one coming back near what is in view as
+/// the desk scrolls is simply there.
 private struct PlacedCardView: View {
-    @ObservedObject var board: WorkbenchBoard
     let card: WorkbenchBoard.Card
-    let openPost: (String) -> Void
-    @State private var hovered = false
 
     var body: some View {
         WorkbenchCard(post: card.post, height: card.frame.height)
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(hovered ? 0.55 : 0), lineWidth: 1.5)
-            }
-            .overlay(alignment: .topTrailing) {
-                if hovered {
-                    actions
-                        .padding(10)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
-                }
-            }
-            .onHover { hovered = $0 }
-            .animation(.smooth(duration: 0.15), value: hovered)
-            .contextMenu {
-                Button(L("收藏", "Keep"), systemImage: "star") { resolve(.kept) }
-                Button(L("稍后再看", "Later"), systemImage: "clock") { resolve(.later) }
-                Button(L("在 X 打开", "Open in X"), systemImage: "arrow.up.right") { openPost(card.post.id) }
-                Divider()
-                Button(L("完成", "Done"), systemImage: "checkmark") { resolve(.done) }
-            }
             .offset(x: card.frame.minX, y: card.frame.minY)
-            .transition(.asymmetric(
-                insertion: Date.now.timeIntervalSince(card.placed) < 0.3
-                    ? .scale(scale: 0.85).combined(with: .opacity) : .identity,
-                removal: .scale(scale: 0.9).combined(with: .opacity)))
-    }
-
-    private var actions: some View {
-        HStack(spacing: 2) {
-            action("star", L("收藏", "Keep"), tint: .yellow) { resolve(.kept) }
-            action("clock", L("稍后再看：放回队列末尾", "Later: back to the queue's end"), tint: .orange) { resolve(.later) }
-            action("arrow.up.right", L("在 X 打开", "Open in X"), tint: .accentColor) { openPost(card.post.id) }
-            action("checkmark", L("完成", "Done"), tint: .green) { resolve(.done) }
-        }
-        .padding(3)
-        .glassEffect(.regular, in: .capsule)
-    }
-
-    private func action(_ symbol: String, _ name: String, tint: Color, perform: @escaping () -> Void) -> some View {
-        CardActionButton(symbol: symbol, name: name, tint: tint, perform: perform)
-    }
-
-    private func resolve(_ outcome: WorkbenchBoard.Outcome) {
-        withAnimation(.smooth(duration: 0.35)) { board.resolve(card.id, as: outcome) }
-    }
-}
-
-private struct CardActionButton: View {
-    let symbol: String
-    let name: String
-    let tint: Color
-    let perform: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: perform) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(hovered ? tint : Color.primary)
-                .frame(width: 28, height: 26)
-                .background(Color.primary.opacity(hovered ? 0.1 : 0), in: .capsule)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .help(name)
+            .transition(Date.now.timeIntervalSince(card.placed) < 0.3
+                            ? .scale(scale: 0.85).combined(with: .opacity) : .identity)
+ 
     }
 }
 
