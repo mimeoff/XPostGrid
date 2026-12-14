@@ -1,15 +1,11 @@
 import SwiftUI
 
-/// One queued post, small: the author's picture and name, when it was posted, and the first line of what they wrote. Every card is
-/// one size, so the pile lines up.
+/// One post waiting in the inbox, small: the author's picture and name, when it was posted, and the first line of
+/// what they wrote. As wide as the inbox, one height.
 struct QueueCard: View {
-    static let width: CGFloat = 220
     static let height: CGFloat = 60
 
     let post: QueuedPost
-    /// Shows the remove button: on the card under the pointer, once it lies flat.
-    let removable: Bool
-    let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 9) {
@@ -41,21 +37,7 @@ struct QueueCard: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
-        .frame(width: Self.width, height: Self.height)
-        .background { CardSurface() }
-        .overlay(alignment: .topTrailing) {
-            if removable {
-                Button(action: remove) {
-                    Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
-                        .frame(width: 18, height: 18)
-                        .background(.regularMaterial, in: .circle)
-                }
-                .buttonStyle(.plain)
-                .offset(x: 6, y: -6)
-                .help(L("移出队列", "Remove from Queue"))
-                .transition(.opacity)
-            }
-        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.height)
     }
 }

@@ -50,7 +50,7 @@ struct ContentView: View {
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
                 if model.workbenchShown {
-                    WorkbenchView()
+                    WorkbenchView(openPost: model.openPost, windowButtonsOver: !model.sidebarVisible)
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }

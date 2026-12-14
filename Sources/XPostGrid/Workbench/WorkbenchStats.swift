@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What the posts scrolled off the top of the workbench add up to: how many of the cards placed, by whom, of what
-/// kind, and how they were received (their likes and views as X counted them).
+/// What the posts seen on the workbench add up to: how many, by whom, of what kind, and how they were received
+/// (their likes and views as X counted them).
 struct WorkbenchStats: Equatable {
     var passed = 0
     var placed = 0
@@ -66,71 +66,106 @@ struct WorkbenchStats: Equatable {
     }
 }
 
-/// The workbench's bar along the top, in place of the window's toolbar: what the posts scrolled past add up to.
-struct WorkbenchStatsBar: View {
-    let stats: WorkbenchStats
+/// The workbench's bar along the top, in the title bar's band where the toolbar was: how far the posts have been
+/// dealt with (a ring, and how many were kept, put off and done), and what the posts seen add up to.
+struct WorkbenchHeader: View {
+    @ObservedObject var board: WorkbenchBoard
 
     var body: some View {
-        HStack(spacing: 14) {
+        let stats = WorkbenchStats(passed: board.seen, placed: board.total, queued: board.queue.count)
+        HStack(spacing: 16) {
+            Text(L("工作台", "Workbench"))
+                .font(.title3.weight(.semibold))
             progress
+            outcomes
+            Spacer(minLength: 12)
             if stats.passed > 0 {
-                divider
-                authors
-                divider
-                kinds
-                divider
-                reception
-            } else {
-                Text(L("向下滚动，滑过的帖子会在这里汇总", "Scroll down: the posts you pass add up here"))
-                    .foregroundStyle(.secondary)
+                SeenSummary(stats: stats)
             }
         }
-        .font(.callout)
-        .monospacedDigit()
         .lineLimit(1)
-        .padding(.horizontal, 16)
-        .frame(height: 36)
-        .glassEffect(.regular, in: .capsule)
+        .monospacedDigit()
+        .animation(.smooth(duration: 0.25), value: board.dealtWith)
         .animation(.smooth(duration: 0.25), value: stats)
         .contentTransition(.numericText())
     }
 
-    private var divider: some View {
-        Rectangle().fill(.separator).frame(width: 1, height: 16)
-    }
-
-    /// How far down: the posts passed of those placed, as a ring and in numbers.
+    /// The posts dealt with, of every post on the workbench.
     private var progress: some View {
-        HStack(spacing: 8) {
+        let total = board.total, done = board.dealtWith
+        return HStack(spacing: 7) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.12), lineWidth: 3)
                 Circle()
-                    .trim(from: 0, to: stats.placed == 0 ? 0 : CGFloat(stats.passed) / CGFloat(stats.placed))
+                    .trim(from: 0, to: total == 0 ? 0 : CGFloat(done) / CGFloat(total))
                     .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
-            .frame(width: 16, height: 16)
-            (Text(L("已滑过 ", "Passed ")).foregroundStyle(.secondary)
-                + Text("\(stats.passed)").fontWeight(.semibold)
-                + Text(" / \(stats.placed)").foregroundStyle(.secondary))
-            if stats.queued > 0 {
-                Text(L("队列 \(stats.queued)", "\(stats.queued) queued"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.07), in: .capsule)
-            }
+            .frame(width: 15, height: 15)
+            (Text(L("已处理 ", "Dealt with ")).foregroundStyle(.secondary)
+                + Text("\(done)").fontWeight(.semibold)
+                + Text(" / \(total)").foregroundStyle(.secondary))
+                .font(.callout)
         }
-        .help(L("滑出屏幕顶部的帖子 / 工作台上的帖子", "Posts scrolled off the top / posts on the workbench"))
+        .help(L("收藏或完成的帖子 / 工作台上的全部帖子", "Posts kept or done / every post on the workbench"))
     }
 
-    /// Who: the authors passed the most, overlapping, and how many there were.
+    private var outcomes: some View {
+        HStack(spacing: 6) {
+            OutcomeChip(symbol: "star.fill", count: board.kept.count, tint: .yellow, name: L("收藏", "Kept"))
+            OutcomeChip(symbol: "clock", count: board.laterCount, tint: .orange, name: L("稍后", "Later"))
+            OutcomeChip(symbol: "checkmark", count: board.doneCount, tint: .green, name: L("完成", "Done"))
+        }
+    }
+}
+
+private struct OutcomeChip: View {
+    let symbol: String
+    let count: Int
+    let tint: Color
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(count > 0 ? tint : Color.secondary)
+            Text("\(count)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(count > 0 ? .primary : .secondary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(Color.primary.opacity(0.06), in: .capsule)
+        .help(name)
+    }
+}
+
+/// What the posts seen add up to: how many, by whom, of what kind, and their likes and views.
+struct SeenSummary: View {
+    let stats: WorkbenchStats
+
+    var body: some View {
+        HStack(spacing: 12) {
+            (Text(L("已看过 ", "Seen ")).foregroundStyle(.secondary) + Text("\(stats.passed)").fontWeight(.semibold))
+            authors
+            divider
+            kinds
+            divider
+            reception
+        }
+        .font(.callout)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(.separator).frame(width: 1, height: 14)
+    }
+
     private var authors: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             HStack(spacing: -7) {
                 ForEach(Array(stats.authors.prefix(4).enumerated()), id: \.offset) { index, author in
-                    WorkbenchAvatar(author: author, size: 22)
+                    WorkbenchAvatar(author: author, size: 20)
                         .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                         .zIndex(Double(-index))
                 }
@@ -141,9 +176,8 @@ struct WorkbenchStatsBar: View {
         .help(stats.authors.prefix(8).map(\.name).joined(separator: "、"))
     }
 
-    /// Of what kind.
     private var kinds: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             kind("text.alignleft", stats.texts, L("纯文字", "Text"))
             kind("photo", stats.photos, L("图片", "Photos"))
             kind("play.rectangle", stats.videos, L("视频 / GIF", "Videos / GIFs"))
@@ -161,9 +195,8 @@ struct WorkbenchStatsBar: View {
         }
     }
 
-    /// How they were received, added up.
     private var reception: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Label(WorkbenchStats.short(stats.likes), systemImage: "heart")
                 .labelStyle(StatLabelStyle())
                 .help(L("点赞合计", "Likes in all"))
