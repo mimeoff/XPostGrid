@@ -1,17 +1,22 @@
 import SwiftUI
 
-/// The home page's workbench tab, shown over X's page from the toolbar or the sidebar: an infinite canvas
-/// (CanvasSurface), with its zoom in the bottom corner.
+/// The workbench, shown over X's home page from the sidebar: an infinite canvas (CanvasSurface), the queue of
+/// posts sent to it along the bottom, and the canvas's zoom above the queue's corner.
 struct WorkbenchView: View {
     @StateObject private var viewport = CanvasViewport()
+    // Made-up posts until posts can be sent from the timeline.
+    @State private var queue = QueuedPost.samples()
 
     var body: some View {
-        CanvasSurface(viewport: viewport)
-            .ignoresSafeArea()
-            .overlay(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottom) {
+            CanvasSurface(viewport: viewport)
+                .ignoresSafeArea()
+            VStack(alignment: .trailing, spacing: 10) {
                 ZoomControls(viewport: viewport)
-                    .padding(16)
+                QueueTray(posts: $queue)
             }
+            .padding(16)
+        }
     }
 }
 
