@@ -68,8 +68,11 @@ struct ContentView: View {
                 .navigationTitle("XPostGrid")
                 .navigationSubtitle(model.status)
                 .toolbar { toolbar }
-                // Only the native cards scroll in the app, so the web views always keep the toolbar.
-                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled && model.nativeTab == nil ? .hidden : .visible,
+                // Only the native cards scroll in the app, so the web views always keep the toolbar; the workbench
+                // has its own bar along the top in its place.
+                .toolbarVisibility(model.workbenchShown
+                                       || model.toolbarHidden && model.nativeCards && model.cardsEnabled && model.nativeTab == nil
+                                       ? .hidden : .visible,
                                    for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in

@@ -165,15 +165,15 @@ struct FeedCard: Decodable, Equatable, Identifiable {
     var after: String?
 }
 
-struct FeedPost: Decodable, Equatable, Identifiable {
-    struct Author: Decodable, Equatable {
+struct FeedPost: Codable, Equatable, Identifiable {
+    struct Author: Codable, Equatable {
         let name: String
         let handle: String
         let time: String
         let verified: Bool
     }
 
-    struct Media: Decodable, Equatable {
+    struct Media: Codable, Equatable {
         let url: String
         let aspect: Double
         /// For a video: the file to play (mp4 or HLS), when X's API response had it.
@@ -182,7 +182,7 @@ struct FeedPost: Decodable, Equatable, Identifiable {
         var gif: Bool?
     }
 
-    struct Link: Decodable, Equatable {
+    struct Link: Codable, Equatable {
         let image: String?
         let aspect: Double
         let title: String
@@ -191,14 +191,14 @@ struct FeedPost: Decodable, Equatable, Identifiable {
         var excerpt: String?
     }
 
-    struct Quote: Decodable, Equatable {
+    struct Quote: Codable, Equatable {
         let author: Author?
         let avatar: String?
         let text: String
         let photo: Media?
     }
 
-    struct Action: Decodable, Equatable {
+    struct Action: Codable, Equatable {
         let count: String
         let active: Bool
     }

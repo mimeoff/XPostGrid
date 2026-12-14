@@ -603,6 +603,8 @@ final class ReaderModel: NSObject, ObservableObject {
             let loadEnded = !self.feed.status.isEmpty && feed.status.isEmpty
             // Nothing that is shown changed (e.g. only cards that were the same again): the feed is left alone.
             if feed != self.feed { self.feed = feed }
+            // Development: the workbench works with real posts from the home timeline (see DevPostCache).
+            if feed.visible, currentPath == "/home" { DevPostCache.record(feed.posts) }
             if loadEnded, nearBottom == true {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
