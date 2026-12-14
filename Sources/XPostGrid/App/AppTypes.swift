@@ -105,6 +105,26 @@ enum Theme: String {
     }
 }
 
+/// A tab of the app's own, added after X's topics in the toolbar and shown over X's page.
+enum NativeTab: String {
+    case relations = "native:relations"
+    case workbench = "native:workbench"
+
+    var label: String {
+        switch self {
+        case .relations: L("关系", "Relations")
+        case .workbench: L("工作台", "Workbench")
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .relations: L("关注者、正在关注、互相关注的统计和分类", "Followers, following and mutuals, counted and sorted")
+        case .workbench: L("你的工作台", "Your workbench")
+        }
+    }
+}
+
 struct Topic: Identifiable, Equatable {
     let id: String
     let label: String

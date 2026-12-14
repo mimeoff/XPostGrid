@@ -9,6 +9,7 @@ struct Sidebar: View {
     /// The row of the page shown: the longest match, so "/i/chat/123" selects chat and the profile does not swallow
     /// other items.
     private var pageSelection: String? {
+        if model.workbenchShown { return Self.workbench }
         guard let path = model.currentPath else { return nil }
         return items.filter { $0.contains(path) }.max { $0.path.count < $1.path.count }?.id
     }
@@ -17,13 +18,26 @@ struct Sidebar: View {
     /// that merely follows the page, taken for a click, sent X back and forth between pages.
     @State private var selection: String?
 
+    /// The workbench's row, the app's own, after the home page's (X's rows are tagged with their paths).
+    private static let workbench = NativeTab.workbench.rawValue
+
+    /// X's rows, and the workbench's after the home page's (each row its own element: two rows of one ForEach
+    /// element share its identity, and the list showed only the first).
+    private var rows: [(id: String, label: String, symbol: String, badge: String)] {
+        items.flatMap { item in
+            let row = (id: item.id, label: item.label, symbol: item.symbol, badge: item.badge)
+            guard item.path == "/home" else { return [row] }
+            return [row, (id: Self.workbench, label: NativeTab.workbench.label, symbol: "square.grid.2x2", badge: "")]
+        }
+    }
+
     var body: some View {
         List(selection: $selection) {
             Section {
-                ForEach(items) { item in
-                    Label(item.label, systemImage: item.symbol)
-                        .badge(item.badge.isEmpty ? nil : Text(item.badge))
-                        .tag(item.id)
+                ForEach(rows, id: \.id) { row in
+                    Label(row.label, systemImage: row.symbol)
+                        .badge(row.badge.isEmpty ? nil : Text(row.badge))
+                        .tag(row.id)
                 }
             }
             if !model.moreItems.isEmpty {
@@ -43,8 +57,9 @@ struct Sidebar: View {
         .onAppear { selection = pageSelection }
         .onChange(of: pageSelection) { selection = pageSelection }
         .onChange(of: selection) {
-            guard let selection, selection != pageSelection,
-                  let item = items.first(where: { $0.id == selection }) else { return }
+            guard let selection, selection != pageSelection else { return }
+            if selection == Self.workbench { return model.openWorkbench() }
+            guard let item = items.first(where: { $0.id == selection }) else { return }
             model.open(item)
         }
         .safeAreaInset(edge: .bottom) {

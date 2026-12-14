@@ -49,13 +49,18 @@ struct ContentView: View {
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
+                if model.workbenchShown {
+                    WorkbenchView()
+                        .transition(.opacity)
+                        .zIndex(model.feed.overlay ? 0 : 2)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 NoticeStack(center: model.notices, open: model.openNotice, reply: model.replyToNotice)
             }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))
-            .animation(.smooth(duration: 0.2), value: model.relationsShown)
+            .animation(.smooth(duration: 0.2), value: model.nativeTab)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: {
                     detailWidth = $0.width
                     detailHeight = $0.height
@@ -64,7 +69,7 @@ struct ContentView: View {
                 .navigationSubtitle(model.status)
                 .toolbar { toolbar }
                 // Only the native cards scroll in the app, so the web views always keep the toolbar.
-                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled && !model.relationsShown ? .hidden : .visible,
+                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled && model.nativeTab == nil ? .hidden : .visible,
                                    for: .windowToolbar)
         }
         .sheet(item: $model.post) { request in
@@ -101,7 +106,7 @@ struct ContentView: View {
                                          : L("返回（⌘[）", "Back (⌘[)"))
             }
         }
-        if !model.topics.isEmpty {
+        if !model.shownTopics.isEmpty {
             // The topic buttons carry their own glass, so the toolbar's shared capsule is left off.
             ToolbarItem(placement: .principal) {
                 TopicBar(model: model)

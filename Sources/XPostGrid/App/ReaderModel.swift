@@ -8,23 +8,37 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var topics: [Topic] = []
     /// The signed-in account's followers and following, recorded as X's lists of them pass by.
     let relations = RelationStore()
-    /// The relations tab of the account's own profile is shown, over the profile's posts.
-    @Published private(set) var relationsShown = false
-    static let relationsTopic = "native:relations"
+    /// A tab of the app's own shown over X's page, from the toolbar's topics: the relations tab of the account's
+    /// own profile, or the workbench of the home page.
+    @Published private(set) var nativeTab: NativeTab?
+    var relationsShown: Bool { nativeTab == .relations }
+    var workbenchShown: Bool { nativeTab == .workbench }
+    /// The workbench was asked for from the sidebar on another page: it opens once X has gone to the home page.
+    private var workbenchRequested = false
 
     /// The signed-in account's handle, from X's navigation.
     var ownHandle: String? {
         navItems.first(where: \.profile)?.path.split(separator: "/").first.map(String.init)
     }
 
-    /// The topics in the toolbar: X's, and on the account's own profile the relations tab after them.
+    /// The topics in the toolbar: X's, and on the account's own profile the relations tab after them. The workbench
+    /// is opened from the sidebar instead, and the toolbar shows no topics over it: they are the timeline's.
     var shownTopics: [Topic] {
-        guard let path = currentPath, isOwnProfile(path), !topics.isEmpty else { return topics }
-        let base = relationsShown
+        if workbenchShown { return [] }
+        guard let path = currentPath, let tab = nativeTab(for: path), tab == .relations, !topics.isEmpty else { return topics }
+        let base = nativeTab != nil
             ? topics.map { Topic(id: $0.id, label: $0.label, selected: false, group: $0.group, description: $0.description) }
             : topics
-        return base + [Topic(id: Self.relationsTopic, label: L("关系", "Relations"), selected: relationsShown, group: nil,
-                             description: L("关注者、正在关注、互相关注的统计和分类", "Followers, following and mutuals, counted and sorted"))]
+        return base + [Topic(id: tab.rawValue, label: tab.label, selected: nativeTab == tab, group: nil,
+                             description: tab.description)]
+    }
+
+    /// The app's own tab on a page of X, which stays open only there: the workbench on the home page (from the
+    /// sidebar), the relations on the account's own profile (from the toolbar).
+    private func nativeTab(for path: String) -> NativeTab? {
+        if path == "/home" { return .workbench }
+        if isOwnProfile(path) { return .relations }
+        return nil
     }
     @Published private(set) var moreItems: [String] = []
     /// X's own left navigation, as the page last read it.
@@ -180,6 +194,10 @@ final class ReaderModel: NSObject, ObservableObject {
             MainActor.assumeIsolated { self?.updateNavigation() }
         }
         webView.load(URLRequest(url: Self.home))
+        // The app opens on the workbench, over the home page loading behind it. Asked for as well, so it comes back
+        // if X passes through another address on its way to the home page.
+        nativeTab = .workbench
+        workbenchRequested = true
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             self?.startingUp = false
@@ -235,18 +253,30 @@ final class ReaderModel: NSObject, ObservableObject {
 
     func selectTopic(_ id: String) {
         guard isXURL(webView.url) else { return }
-        if id == Self.relationsTopic {
-            relationsShown = true
+        if let tab = NativeTab(rawValue: id) {
+            nativeTab = tab
             return
         }
-        relationsShown = false
+        nativeTab = nil
         if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
         send("reader:topic-select", [id])
     }
 
+    /// Opens the home page's workbench from the sidebar: at once on the home page, else once X has gone there.
+    func openWorkbench() {
+        guard isXURL(webView.url) else { return }
+        if currentPath == "/home" {
+            nativeTab = .workbench
+        } else {
+            workbenchRequested = true
+            go(.home)
+        }
+    }
+
     /// Opens a sidebar item, within X's page through its own link (see `go`).
     func open(_ item: NavItem) {
-        relationsShown = false
+        workbenchRequested = false
+        nativeTab = nil
         if item.profile { return go(.profile) }
         if let destination = Destination.allCases.first(where: { $0.paths.contains(item.path) }) { return go(destination) }
         guard isXURL(webView.url) else { return }
@@ -728,14 +758,14 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Opens a person's profile from the relations tab, within X's page.
     func openProfile(_ handle: String) {
         guard handle.range(of: #"^[A-Za-z0-9_]{1,15}$"#, options: .regularExpression) != nil else { return }
-        relationsShown = false
+        nativeTab = nil
         send("reader:nav-select", [["/" + handle]])
     }
 
     /// Opens one of the account's own lists (followers, verified_followers, following) to record more of it.
     func openOwnList(_ list: String) {
         guard let own = ownHandle, ["followers", "verified_followers", "following"].contains(list) else { return }
-        relationsShown = false
+        nativeTab = nil
         send("reader:nav-select", [["/\(own)/\(list)"]])
     }
 
@@ -803,7 +833,11 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         let previous = currentPath
         currentPath = path
-        if relationsShown, !isOwnProfile(path) { relationsShown = false }
+        if let tab = nativeTab, nativeTab(for: path) != tab { nativeTab = nil }
+        if workbenchRequested, path == "/home" {
+            workbenchRequested = false
+            nativeTab = .workbench
+        }
         if Self.isStudioHome(path) || navItems.contains(where: { $0.path == path })
             || Destination.allCases.contains(where: { $0.url?.path == path }) {
             fromStudio = false
