@@ -64,6 +64,8 @@ struct QueuedPost: Identifiable, Equatable {
     let reposts: String
     let likes: String
     let views: String
+    /// The post as X's page sent it, for its buttons (see ActionBar).
+    var feed: FeedPost?
 }
 
 extension QueuedPost {
@@ -91,7 +93,8 @@ extension QueuedPost {
                   text: post.text,
                   showMore: post.showMore,
                   content: Self.content(of: post),
-                  replies: count("reply"), reposts: count("repost"), likes: count("like"), views: count("analytics"))
+                  replies: count("reply"), reposts: count("repost"), likes: count("like"), views: count("analytics"),
+                  feed: post)
     }
 
     private static func content(of post: FeedPost) -> Content {

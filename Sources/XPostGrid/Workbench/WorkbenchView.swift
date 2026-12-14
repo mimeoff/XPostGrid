@@ -9,6 +9,8 @@ import SwiftUI
 /// card stands, so the rest take no views, no laying out and no pictures, however many there are.
 struct WorkbenchView: View {
     @ObservedObject var board: WorkbenchBoard
+    /// For the cards' buttons (see ActionBar).
+    let model: ReaderModel
     /// Asks for more of the home timeline (true) while the queue runs low, or stops asking (false).
     var needsMore: (Bool) -> Void = { _ in }
     /// Whether the window's buttons sit over the workbench's top left corner (the sidebar is hidden).
@@ -43,7 +45,7 @@ struct WorkbenchView: View {
         }
         .ignoresSafeArea(edges: .top)
         .background { DottedBackdrop(scrolled: visibleTop).ignoresSafeArea() }
-        .background(PostMeasure(board: board))
+        .background(PostMeasure(board: board, model: model))
         .task(id: room) {
             // Once the window has stopped laying itself out (its size settles over the first moments).
             guard room.width > 0, room.height > 0 else { return }
@@ -79,7 +81,7 @@ struct WorkbenchView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(board.cards(from: visibleTop - Self.margin - room.height,
                                     to: visibleBottom - Self.margin + room.height)) { card in
-                    PlacedCardView(card: card)
+                    PlacedCardView(card: card, model: model)
                 }
             }
             // As wide as the desk (the board centres its columns in it), as tall as the cards stand.
@@ -142,9 +144,10 @@ extension WorkbenchView {
 /// the desk scrolls is simply there.
 private struct PlacedCardView: View {
     let card: WorkbenchBoard.Card
+    let model: ReaderModel
 
     var body: some View {
-        WorkbenchCard(post: card.post, height: card.frame.height)
+        WorkbenchCard(post: card.post, model: model, height: card.frame.height)
             .offset(x: card.frame.minX, y: card.frame.minY)
             .transition(Date.now.timeIntervalSince(card.placed) < 0.3
                             ? .scale(scale: 0.85).combined(with: .opacity) : .identity)
@@ -156,11 +159,12 @@ private struct PlacedCardView: View {
 /// works out ahead how many fit on screen.
 private struct PostMeasure: View {
     @ObservedObject var board: WorkbenchBoard
+    let model: ReaderModel
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(board.queue.filter { board.heights[$0.id] == nil }) { post in
-                WorkbenchCard(post: post)
+                WorkbenchCard(post: post, model: model)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { board.measured(post.id, height: $0) }
             }
         }

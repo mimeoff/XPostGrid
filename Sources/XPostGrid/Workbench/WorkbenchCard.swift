@@ -13,6 +13,8 @@ struct WorkbenchCard: View {
     static let heights: ClosedRange<CGFloat> = 120...600
 
     let post: QueuedPost
+    /// For the post's buttons along the bottom, which use X's own (see ActionBar); without it, only the counts.
+    var model: ReaderModel?
     var unit: CGFloat = 1
     /// The card's height; nil while it is measured, when it takes the height its post needs.
     var height: CGFloat?
@@ -107,7 +109,15 @@ struct WorkbenchCard: View {
         }
     }
 
-    private var counts: some View {
+    @ViewBuilder private var counts: some View {
+        if let model, let feed = post.feed {
+            ActionBar(post: feed, model: model)
+        } else {
+            staticCounts
+        }
+    }
+
+    private var staticCounts: some View {
         HStack(spacing: 0) {
             ForEach([("bubble.left", post.replies), ("arrow.2.squarepath", post.reposts),
                      ("heart", post.likes), ("chart.bar", post.views)], id: \.0) { symbol, value in

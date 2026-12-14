@@ -13,7 +13,7 @@ import SwiftUI
 final class WorkbenchBoard: ObservableObject {
     /// A post placed on the workbench, where it stands (from the top left of the cards) and when it came.
     struct Card: Identifiable, Equatable {
-        let post: QueuedPost
+        var post: QueuedPost
         var frame: CGRect
         let placed: Date
         var id: String { post.id }
@@ -52,10 +52,13 @@ final class WorkbenchBoard: ObservableObject {
 
     /// Takes in the home timeline's cards, as its page sends them (all it holds, each time): posts not seen before
     /// join the end of the queue, in X's order; a post still queued takes X's latest version of it (its counts, a
-    /// picture that came late), and is measured again if it changed. A card's posts (a thread) come in one by one.
+    /// picture that came late), and is measured again if it changed; a post on the desk takes it too (its counts,
+    /// whether it is liked), keeping its place and height. A card's posts (a thread) come in one by one.
     func receive(_ cards: [FeedCard]) {
         var queue = self.queue
+        var placed = self.cards
         var index = Dictionary(uniqueKeysWithValues: queue.enumerated().map { ($1.id, $0) })
+        let onDesk = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.id, $0) })
         for card in cards {
             for post in card.members where post.author != nil && !post.path.isEmpty {
                 let queued = QueuedPost(feed: post)
@@ -63,6 +66,8 @@ final class WorkbenchBoard: ObservableObject {
                     if let at = index[post.path], queue[at] != queued {
                         queue[at] = queued
                         heights[post.path] = nil
+                    } else if let at = onDesk[post.path], placed[at].post != queued {
+                        placed[at].post = queued
                     }
                     continue
                 }
@@ -72,6 +77,7 @@ final class WorkbenchBoard: ObservableObject {
             }
         }
         if queue != self.queue { self.queue = queue }
+        if placed != self.cards { self.cards = placed }
     }
 
     /// Where the next card would go: the top of the column that ends highest.
