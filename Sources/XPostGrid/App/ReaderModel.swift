@@ -518,6 +518,8 @@ final class ReaderModel: NSObject, ObservableObject {
             guard let path = args.first as? String, path.hasPrefix("/"), !path.hasPrefix("//"),
                   let url = URL(string: path, relativeTo: Self.home)?.absoluteURL, isXURL(url) else { return }
             webView.load(URLRequest(url: url))
+        case "reader:segment-loop":
+            NSLog("XPostGrid: held a video segment X asked for over and over: %@", args.first as? String ?? "")
         case "reader:native-nav-unavailable":
             status = L("此入口需要先登录 X，或在原网页中打开", "Sign in to X first, or open this on the X website")
         case "reader:startup-stall":

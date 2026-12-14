@@ -214,8 +214,46 @@ let videoScript = #"""
         return result;
     };
 
+    // X's video player sometimes fetches the same one or two segments of a video in the hidden page over and over,
+    // hundreds of times a second, until the page is reloaded; its cause is not known yet. A segment asked for more
+    // than `segmentLimit` times in `segmentWindow` ms is held back for `segmentHold` ms: its request is never sent,
+    // so the player waits on it (and gives up in its own time) instead of asking again at once. A video played
+    // through, looped or sought asks for a segment a few times at most in that window. Each time a segment is held,
+    // the page reports it (and the stack that asked), for the app's log.
+    const segmentLimit = 8, segmentWindow = 10000, segmentHold = 60000;
+    const segmentAsks = new Map(); // segment address without its query -> times asked, as ms timestamps
+    const segmentHeld = new Map(); // segment address -> held until
+    const segmentKey = url => {
+        const text = String(url || '');
+        return /^https:\/\/video\.twimg\.com\/.*\.(?:m4s|ts|mp4)(?:\?|$)/.test(text) ? text.replace(/\?.*/, '') : null;
+    };
+    const holdSegment = key => {
+        const now = Date.now();
+        if ((segmentHeld.get(key) || 0) > now) return true;
+        const asks = (segmentAsks.get(key) || []).filter(time => now - time < segmentWindow);
+        asks.push(now);
+        segmentAsks.set(key, asks);
+        if (segmentAsks.size > 500) segmentAsks.delete(segmentAsks.keys().next().value);
+        if (asks.length <= segmentLimit) return false;
+        segmentHeld.set(key, now + segmentHold);
+        segmentAsks.delete(key);
+        document.dispatchEvent(new CustomEvent('xpostgrid:segment-loop', { detail: JSON.stringify({
+            segment: key.split('/').slice(-4).join('/'),
+            hidden: document.documentElement.classList.contains('x-reader-native'),
+            videos: document.querySelectorAll('video').length,
+            stack: (new Error().stack || '').split('\n').slice(1, 10).join(' <- ').slice(0, 1500)
+        }) }));
+        return true;
+    };
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (...args) {
+        this.__xpostgridSegment = segmentKey(args[1]);
+        return open.apply(this, args);
+    };
+
     const send = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function (...args) {
+        if (this.__xpostgridSegment && holdSegment(this.__xpostgridSegment)) return;
         this.addEventListener('load', () => {
             try {
                 if (!relevant(this.responseURL)) return;

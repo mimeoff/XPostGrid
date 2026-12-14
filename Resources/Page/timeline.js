@@ -868,6 +868,8 @@ function startReader() {
             bridge.send('reader:relations', event.detail, location.pathname);
         }
     });
+    // X's player asking for one video segment over and over (see PageScripts.swift): reported for the app's log.
+    document.addEventListener('xpostgrid:segment-loop', event => bridge.send('reader:segment-loop', event.detail));
     document.addEventListener('xpostgrid:avatars', event => {
         let added = false;
         try {
