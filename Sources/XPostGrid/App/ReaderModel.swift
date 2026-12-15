@@ -499,10 +499,14 @@ final class ReaderModel: NSObject, ObservableObject {
     /// enough, or closes): X's hidden page loads more at its reader's pace, as for the native feed's end.
     func workbenchNeedsMore(_ more: Bool) {
         guard !more || (workbenchShown && currentPath == "/home") else { return }
-        nativeScrolled(nearBottom: more)
+        nativeScrolled(nearBottom: more, workbench: true)
     }
 
-    func nativeScrolled(nearBottom: Bool) {
+    /// The native feed's end is near (or not), or the workbench's queue runs low: X's page loads more, or stops. While
+    /// the workbench is open only it asks: the feed under it, out of sight, would call off what it asked for whenever
+    /// new cards made the feed taller.
+    func nativeScrolled(nearBottom: Bool, workbench: Bool = false) {
+        if workbenchShown, !workbench { return }
         let repeated = nearBottom && nearBottom == self.nearBottom
         if repeated, Date().timeIntervalSince(nearBottomSent) < 1.5 { return }
         if !repeated, nearBottom == self.nearBottom { return }
@@ -669,7 +673,8 @@ final class ReaderModel: NSObject, ObservableObject {
             if loadEnded, nearBottom == true {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
-                    if self?.nearBottom == true { self?.nativeScrolled(nearBottom: true) }
+                    guard let self, self.nearBottom == true else { return }
+                    self.nativeScrolled(nearBottom: true, workbench: self.workbenchShown)
                 }
             }
         case "reader:open-notification":
@@ -828,8 +833,9 @@ final class ReaderModel: NSObject, ObservableObject {
             openInSheet(link)
             if post != nil { openedNotice = notice.id }
         } else {
+            // X's list, in a sheet: X's page under the workbench stays on the home timeline, which fills its queue.
             workbench.discardNotice(notice.id)
-            send("reader:nav-select", [["/notifications"]])
+            openInSheet("/notifications")
         }
     }
 
