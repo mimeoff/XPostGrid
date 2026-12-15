@@ -18,10 +18,16 @@ struct WorkbenchCard: View {
     var unit: CGFloat = 1
     /// The card's height; nil while it is measured, when it takes the height its post needs.
     var height: CGFloat?
+    /// Only the post, with no card around it: one of a thread's later posts, inside the card of its first.
+    var bare = false
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        if bare { single } else { card }
+    }
+
+    private var card: some View {
         Group {
             if height == nil { full.fixedSize(horizontal: false, vertical: true) } else { full }
         }
@@ -44,7 +50,25 @@ struct WorkbenchCard: View {
 
     // MARK: The post
 
+    /// The post, and the posts following it in the same card of X's timeline, each joined to the one before by a
+    /// line down from its picture, as the timeline shows a thread.
     private var full: some View {
+        VStack(alignment: .leading, spacing: 8 * unit) {
+            single
+            ForEach(post.following) { next in
+                Capsule()
+                    .fill(Color.secondary.opacity(0.35))
+                    .frame(width: 2 * unit, height: 14 * unit)
+                    .padding(.leading, 16 * unit)
+                WorkbenchCard(post: next, model: model, unit: unit, bare: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14 * unit)
+    }
+
+    /// One post: who, what it says, what it carries, and its buttons.
+    private var single: some View {
         VStack(alignment: .leading, spacing: 7 * unit) {
             header(avatar: 34)
             if let replyTo = post.replyTo {
@@ -52,21 +76,30 @@ struct WorkbenchCard: View {
                     .font(font(11))
             }
             if !post.text.isEmpty {
-                Text(post.text)
+                // With X's runs, as the timeline shows it: mentions, hashtags and links can be followed.
+                Text(post.feed?.attributedText ?? AttributedString(post.text))
                     .font(font(13))
                     .lineSpacing(1.5 * unit)
                     .lineLimit(post.content == .none && post.note == nil ? 16 : 8)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            // How X translated it ("Translated from English by Grok · Show original"), as the timeline shows it;
+            // a click switches between the translation and the original.
+            if let translation = post.feed?.note {
+                Text(translation)
+                    .font(font(11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .cardControl(enabled: model != nil) { model?.cardAction(post.id, "translation") }
+                    .help(L("在译文和原文之间切换", "Switch between the translation and the original"))
             }
             if post.showMore {
                 Text(L("显示更多", "Show more")).font(font(13)).foregroundStyle(.tint)
             }
             carried
             if let note = post.note { noteBox(note) }
-            Spacer(minLength: 0)
             counts
         }
-        .padding(14 * unit)
     }
 
     // MARK: Parts

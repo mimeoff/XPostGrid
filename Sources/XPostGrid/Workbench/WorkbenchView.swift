@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The workbench, shown over X's home page from the sidebar. Down the right, the queue of posts sent from the
-/// timeline (QueueColumn); in the middle, the desk, a masonry of posts dealt in from the queue one at a time while
-/// there is room in view or just below it (when it opens, and as it is scrolled); along the top, in the title bar's
-/// band, what the posts seen add up to (WorkbenchHeader).
+/// The workbench, shown over X's home page from the sidebar. Along the bottom, two queues (QueuePile): the home
+/// timeline's posts and the notifications; above them, the desk, a masonry of posts dealt in from the queue one at a time while
+/// there is room in view or just below it (when it opens, and as it is scrolled); in the window toolbar, what the posts
+/// seen add up to (WorkbenchToolbarSummary).
 ///
 /// Only the cards near what is in view are drawn (a screen above it to a screen below): the board keeps where every
 /// card stands, so the rest take no views, no laying out and no pictures, however many there are.
@@ -13,12 +13,28 @@ struct WorkbenchView: View {
     let model: ReaderModel
     /// Asks for more of the home timeline (true) while the queue runs low, or stops asking (false).
     var needsMore: (Bool) -> Void = { _ in }
-    /// Whether the window's buttons sit over the workbench's top left corner (the sidebar is hidden).
-    var windowButtonsOver = true
     /// The queue keeps at least this many posts waiting while the workbench is open.
     private static let lowWater = 12
 
-    static let headerHeight: CGFloat = 52
+    /// The coordinate space the queue's cards and the desk are measured in, for the flights between them.
+    static let space = "workbench"
+
+    /// A post on its way from the queue to its place on the desk, in the workbench's coordinate space.
+    struct Flight: Identifiable {
+        let post: QueuedPost
+        let from: CGRect
+        let to: CGRect
+        var id: String { post.id }
+    }
+
+    /// Where the queue's cards and the desk stand, noted as they move (not shown, so not observed).
+    private final class Frames {
+        var queue: [String: CGRect] = [:]
+        var desk: CGRect = .zero
+    }
+
+    @State private var frames = Frames()
+    @State private var flights: [Flight] = []
 
     /// The room the cards have on screen: the desk's width and height, the margins left out.
     @State private var room: CGSize = .zero
@@ -32,18 +48,28 @@ struct WorkbenchView: View {
     private static let margin: CGFloat = 24
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                WorkbenchHeader(board: board)
-                    .padding(.leading, windowButtonsOver ? 84 : 24)
-                    .padding(.trailing, 20)
-                    .frame(height: Self.headerHeight)
-                desk
-            }
-            // The queue lies on the same ground as the desk, with no ground or rule of its own.
-            QueueColumn(board: board)
+        // The bar along the top, the desk, and the queue along the bottom, in the middle; the queue lies on the same
+        // ground as the desk, with no ground of its own, and the desk ends above it.
+        VStack(spacing: 0) {
+            desk
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frames.desk = $0 }
+            queues
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
         }
-        .ignoresSafeArea(edges: .top)
+        // The posts on their way from the queue to the desk, over both.
+        .overlay(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ForEach(flights) { flight in
+                    FlightView(flight: flight, model: model) {
+                        flights.removeAll { $0.id == flight.id }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .allowsHitTesting(false)
+        }
+        .coordinateSpace(.named(Self.space))
         .background { DottedBackdrop(scrolled: visibleTop).ignoresSafeArea() }
         .background(PostMeasure(board: board, model: model))
         .task(id: room) {
@@ -61,6 +87,7 @@ struct WorkbenchView: View {
         .onChange(of: board.heights.count) { deal() }
         .onChange(of: board.queue.count < Self.lowWater, initial: true) { _, low in needsMore(low) }
         .onDisappear { needsMore(false) }
+        .task { await model.workbenchNotices() }
         .overlay {
             if board.cards.isEmpty && board.queue.isEmpty {
                 VStack(spacing: 10) {
@@ -76,12 +103,33 @@ struct WorkbenchView: View {
         .onChange(of: board.cards.count) { deal() }
     }
 
+    /// Along the bottom, two queues meeting in the middle, where each one's next out stands: at the left the home
+    /// timeline's posts, coming in at the left and flying up onto the desk; at the right the notifications, coming
+    /// in at the right and opened (in the detail window) when taken.
+    private var queues: some View {
+        HStack(alignment: .bottom, spacing: 16) {
+            QueuePile(title: L("时间线", "Timeline"), symbol: "house", items: board.queue, flow: .toRight,
+                      nextLabel: L("下一张会发到信息流", "Next onto the desk"),
+                      takeHelp: L("放上信息流", "Put on the desk"),
+                      face: { QueueCard(post: $0) },
+                      take: { send($0.id) },
+                      drop: { post in withAnimation(.smooth(duration: 0.25)) { board.discard(post.id) } },
+                      report: { frames.queue[$0] = $1 })
+            QueuePile(title: L("通知", "Notifications"), symbol: "bell", items: board.notices, flow: .toLeft,
+                      nextLabel: L("最早的一条通知", "The oldest notification"),
+                      takeHelp: L("打开", "Open"),
+                      face: { NoticeQueueCard(notice: $0) },
+                      take: { model.openWorkbenchNotice($0) },
+                      drop: { notice in withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } })
+        }
+    }
+
     private var desk: some View {
         ScrollView(.vertical) {
             ZStack(alignment: .topLeading) {
                 ForEach(board.cards(from: visibleTop - Self.margin - room.height,
                                     to: visibleBottom - Self.margin + room.height)) { card in
-                    PlacedCardView(card: card, model: model)
+                    PlacedCardView(card: card, model: model, landing: flights.contains { $0.id == card.id })
                 }
             }
             // As wide as the desk (the board centres its columns in it), as tall as the cards stand.
@@ -127,11 +175,30 @@ extension WorkbenchView {
         guard ready, !dealing else { return }
         dealing = true
         Task {
-            while needsCard, board.placeNext() {
-                try? await Task.sleep(for: .milliseconds(90))
+            while needsCard, send(nil) {
+                try? await Task.sleep(for: .milliseconds(120))
             }
             dealing = false
         }
+    }
+
+    /// Takes a post out of the queue onto the desk (the given one, or else the next), flying it from where it stood
+    /// in the queue to its place, when both are in view. Returns whether there was one.
+    @discardableResult
+    fileprivate func send(_ id: String?) -> Bool {
+        guard let id = id ?? board.queue.first?.id else { return false }
+        let from = frames.queue[id]
+        board.placeNow(id)
+        guard let card = board.cards.last, card.id == id else { return false }
+        let desk = frames.desk
+        let to = CGRect(x: desk.minX + Self.margin + card.frame.minX,
+                        y: desk.minY + Self.margin + card.frame.minY - visibleTop,
+                        width: card.frame.width, height: card.frame.height)
+        // A place below what is in view is simply taken.
+        if let from, from.width > 0, to.minY < desk.maxY {
+            flights.append(Flight(post: card.post, from: from, to: to))
+        }
+        return true
     }
 
     private var needsCard: Bool {
@@ -145,25 +212,65 @@ extension WorkbenchView {
 private struct PlacedCardView: View {
     let card: WorkbenchBoard.Card
     let model: ReaderModel
+    /// Its post is still on its way from the queue: the card shows once it lands.
+    var landing = false
 
     var body: some View {
         WorkbenchCard(post: card.post, model: model, height: card.frame.height)
+            // Links in the text (mentions, hashtags, addresses) open as the timeline's do.
+            .environment(\.openURL, OpenURLAction { url in
+                model.open(url)
+                return .handled
+            })
+            .opacity(landing ? 0 : 1)
             .offset(x: card.frame.minX, y: card.frame.minY)
-            .transition(Date.now.timeIntervalSince(card.placed) < 0.3
+            .transition(landing ? .identity : Date.now.timeIntervalSince(card.placed) < 0.3
                             ? .scale(scale: 0.85).combined(with: .opacity) : .identity)
  
     }
 }
 
-/// Lays out each queued post not measured yet as a card, out of sight, for the height it needs: the workbench
-/// works out ahead how many fit on screen.
+/// A post flying from the queue to its place on the desk: the queue's small card grows and fades into the desk's
+/// card as it goes, and the desk's own card takes over once it has landed.
+private struct FlightView: View {
+    let flight: WorkbenchView.Flight
+    let model: ReaderModel
+    let landed: () -> Void
+    @State private var there = false
+
+    var body: some View {
+        let from = flight.from, to = flight.to
+        let at = there ? to : from
+        ZStack(alignment: .topLeading) {
+            QueueCard(post: flight.post)
+                .background { QueueSurface() }
+                .frame(width: at.width, height: there ? to.height : from.height)
+                .opacity(there ? 0 : 1)
+                .position(x: at.midX, y: at.midY)
+            WorkbenchCard(post: flight.post, model: model, height: to.height)
+                .scaleEffect(there ? 1 : from.width / max(to.width, 1))
+                .opacity(there ? 1 : 0)
+                .position(x: at.midX, y: at.midY)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.86)) { there = true }
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                landed()
+            }
+        }
+    }
+}
+
+/// Lays out each post not measured yet (one waiting, or one on the desk whose content changed, such as a translation
+/// shown in the original) as a card, out of sight, for the height it needs: the desk places cards by their heights.
 private struct PostMeasure: View {
     @ObservedObject var board: WorkbenchBoard
     let model: ReaderModel
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(board.queue.filter { board.heights[$0.id] == nil }) { post in
+            ForEach(board.unmeasured) { post in
                 WorkbenchCard(post: post, model: model)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { board.measured(post.id, height: $0) }
             }
@@ -226,3 +333,4 @@ private struct DottedBackdrop: View {
         }
     }
 }
+

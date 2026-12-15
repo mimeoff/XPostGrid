@@ -68,21 +68,18 @@ struct WorkbenchStats: Equatable {
 
 /// The workbench's bar along the top, in the title bar's band where the toolbar was: its name, and what the posts
 /// seen add up to.
-struct WorkbenchHeader: View {
+/// What the posts seen add up to, in the window toolbar while the workbench is open; nothing until one is seen.
+struct WorkbenchToolbarSummary: View {
     @ObservedObject var board: WorkbenchBoard
 
     var body: some View {
         let stats = WorkbenchStats(passed: board.seen, placed: board.cards.count, queued: board.queue.count)
-        HStack(spacing: 16) {
-            Text(L("工作台", "Workbench"))
-                .font(.title3.weight(.semibold))
-            Spacer(minLength: 12)
-            if stats.passed > 0 {
-                SeenSummary(stats: stats)
-            }
+        Group {
+            if stats.passed > 0 { SeenSummary(stats: stats) }
         }
         .lineLimit(1)
         .monospacedDigit()
+        .padding(.horizontal, 6)
         .animation(.smooth(duration: 0.25), value: stats)
         .contentTransition(.numericText())
     }

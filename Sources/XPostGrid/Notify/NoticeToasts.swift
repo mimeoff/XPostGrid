@@ -166,34 +166,9 @@ struct NoticeCard: View {
         }
     }
 
-    /// For a reply or mention X shows the post itself: the line says what it is.
-    private var headline: String {
-        switch notice.kind {
-        case .reply: return L("\(notice.headline) 回复了你", "\(notice.headline) replied to you")
-        case .mention: return L("\(notice.headline) 提到了你", "\(notice.headline) mentioned you")
-        default: return notice.headline
-        }
-    }
-
-    private var symbol: String {
-        switch notice.kind {
-        case .like: return "heart.fill"
-        case .repost: return "arrow.2.squarepath"
-        case .follow: return "person.fill"
-        case .reply: return "arrowshape.turn.up.left.fill"
-        case .mention: return "at"
-        case .other: return "bell.fill"
-        }
-    }
-
-    private var color: Color {
-        switch notice.kind {
-        case .like: return Color(red: 0.98, green: 0.09, blue: 0.5)
-        case .repost: return Color(red: 0, green: 0.73, blue: 0.49)
-        case .follow, .reply, .mention: return Color(red: 0.11, green: 0.61, blue: 0.94)
-        case .other: return Self.color(css: notice.tint) ?? .accentColor
-        }
-    }
+    private var headline: String { notice.line }
+    private var symbol: String { notice.symbol }
+    private var color: Color { notice.color }
 
     private var kindIcon: some View {
         Image(systemName: symbol)
@@ -271,6 +246,39 @@ struct NoticeCard: View {
         .opacity(hovering ? 1 : 0.45)
         .help(L("关闭", "Close"))
         .accessibilityHidden(true)
+    }
+}
+
+extension XNotice {
+    /// What happened, in a line: for a reply or mention X shows the post itself, so the line says what it is.
+    var line: String {
+        switch kind {
+        case .reply: return L("\(headline) 回复了你", "\(headline) replied to you")
+        case .mention: return L("\(headline) 提到了你", "\(headline) mentioned you")
+        default: return headline
+        }
+    }
+
+    /// The kind's icon.
+    var symbol: String {
+        switch kind {
+        case .like: return "heart.fill"
+        case .repost: return "arrow.2.squarepath"
+        case .follow: return "person.fill"
+        case .reply: return "arrowshape.turn.up.left.fill"
+        case .mention: return "at"
+        case .other: return "bell.fill"
+        }
+    }
+
+    /// The kind's colour, as X's.
+    var color: Color {
+        switch kind {
+        case .like: return Color(red: 0.98, green: 0.09, blue: 0.5)
+        case .repost: return Color(red: 0, green: 0.73, blue: 0.49)
+        case .follow, .reply, .mention: return Color(red: 0.11, green: 0.61, blue: 0.94)
+        case .other: return Self.color(css: tint) ?? .accentColor
+        }
     }
 
     /// "rgb(r, g, b)" as X writes its icon colours.

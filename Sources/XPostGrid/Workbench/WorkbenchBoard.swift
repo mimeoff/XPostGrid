@@ -45,6 +45,23 @@ final class WorkbenchBoard: ObservableObject {
     func measured(_ id: String, height: CGFloat) {
         let height = min(max(height.rounded(.up), WorkbenchCard.heights.lowerBound), WorkbenchCard.heights.upperBound)
         if heights[id] != height { heights[id] = height }
+        // A card on the desk measured again takes its new height, and the cards close up or make room.
+        if let index = cards.firstIndex(where: { $0.id == id }), cards[index].frame.height != height {
+            cards[index].frame.size.height = height
+            withAnimation(.smooth(duration: 0.3)) { relayout() }
+        }
+    }
+
+    /// The cards to measure: posts waiting, and posts on the desk whose content changed since.
+    var unmeasured: [QueuedPost] {
+        (queue + cards.map(\.post)).filter { heights[$0.id] == nil }
+    }
+
+    /// Whether a new version of a post may be another height: what it says or carries changed, not only its counts.
+    private static func reshapes(_ old: QueuedPost, _ new: QueuedPost) -> Bool {
+        old.text != new.text || old.feed?.note != new.feed?.note || old.content != new.content
+            || old.showMore != new.showMore || old.following.count != new.following.count
+            || zip(old.following, new.following).contains { reshapes($0, $1) }
     }
 
     /// Whether the next post to be placed has been measured, so it can be.
@@ -53,28 +70,30 @@ final class WorkbenchBoard: ObservableObject {
     /// Takes in the home timeline's cards, as its page sends them (all it holds, each time): posts not seen before
     /// join the end of the queue, in X's order; a post still queued takes X's latest version of it (its counts, a
     /// picture that came late), and is measured again if it changed; a post on the desk takes it too (its counts,
-    /// whether it is liked), keeping its place and height. A card's posts (a thread) come in one by one.
+    /// whether it is liked), keeping its place, and its height unless what it shows changed. Each of X's cards is one
+    /// post here, the card's later posts (a thread) following its first.
     func receive(_ cards: [FeedCard]) {
         var queue = self.queue
         var placed = self.cards
         var index = Dictionary(uniqueKeysWithValues: queue.enumerated().map { ($1.id, $0) })
         let onDesk = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.id, $0) })
         for card in cards {
-            for post in card.members where post.author != nil && !post.path.isEmpty {
-                let queued = QueuedPost(feed: post)
-                if known.contains(post.path) {
-                    if let at = index[post.path], queue[at] != queued {
-                        queue[at] = queued
-                        heights[post.path] = nil
-                    } else if let at = onDesk[post.path], placed[at].post != queued {
-                        placed[at].post = queued
-                    }
-                    continue
+            guard let queued = QueuedPost(card: card) else { continue }
+            let id = queued.id
+            if known.contains(id) {
+                if let at = index[id], queue[at] != queued {
+                    queue[at] = queued
+                    heights[id] = nil
+                } else if let at = onDesk[id], placed[at].post != queued {
+                    // What it shows changed (shown in the original, translated, more of the thread): measured again.
+                    if Self.reshapes(placed[at].post, queued) { heights[id] = nil }
+                    placed[at].post = queued
                 }
-                known.insert(post.path)
-                index[post.path] = queue.count
-                queue.append(queued)
+                continue
             }
+            known.insert(id)
+            index[id] = queue.count
+            queue.append(queued)
         }
         if queue != self.queue { self.queue = queue }
         if placed != self.cards { self.cards = placed }
@@ -113,6 +132,24 @@ final class WorkbenchBoard: ObservableObject {
     /// Drops a waiting post from the queue, unread.
     func discard(_ id: String) {
         queue.removeAll { $0.id == id }
+    }
+
+    // MARK: Notifications
+
+    /// The notifications waiting, the oldest first (the next out), in the queue beside the posts'.
+    @Published private(set) var notices: [XNotice] = []
+    /// Every notification queued since the workbench opened, taken or dropped ones too, so each is queued once.
+    private var knownNotices = Set<String>()
+
+    /// Queues the notifications not queued before (X's list, newest first: the oldest of them is queued first).
+    func receive(notices fetched: [XNotice]) {
+        let fresh = fetched.filter { knownNotices.insert($0.id).inserted }
+        guard !fresh.isEmpty else { return }
+        notices.append(contentsOf: fresh.reversed())
+    }
+
+    func discardNotice(_ id: String) {
+        notices.removeAll { $0.id == id }
     }
 
     /// Notes the cards that stand wholly above `line` (from the top of the cards) as seen.

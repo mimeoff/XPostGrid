@@ -724,6 +724,7 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         noticesSeenUntil = max(newest, seenUntil ?? newest)
         notices.enqueue(fresh.reversed())
+        workbench.receive(notices: fetched)
         // The count may have gone up again while X's page was read.
         if let unread = unreadNotifications, unread > count { await showNewNotifications(upTo: unread) }
     }
@@ -738,6 +739,32 @@ final class ReaderModel: NSObject, ObservableObject {
             openInSheet(link)
         } else {
             notices.dismiss()
+            send("reader:nav-select", [["/notifications"]])
+        }
+    }
+
+    /// Reads X's newest notifications into the workbench's notification queue now, and again every two minutes
+    /// while the workbench stays open.
+    func workbenchNotices() async {
+        while !Task.isCancelled, workbenchShown {
+            if !fetchingNotices {
+                fetchingNotices = true
+                let fetched = await noticeFetcher.fetch()
+                fetchingNotices = false
+                workbench.receive(notices: Array(fetched.prefix(20)))
+            }
+            try? await Task.sleep(for: .seconds(120))
+        }
+    }
+
+    /// A notification taken from the workbench's queue opens what it is about, as its card does when it pops up.
+    func openWorkbenchNotice(_ notice: XNotice) {
+        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
+            guard post == nil else { return }
+            workbench.discardNotice(notice.id)
+            openInSheet(link)
+        } else {
+            workbench.discardNotice(notice.id)
             send("reader:nav-select", [["/notifications"]])
         }
     }

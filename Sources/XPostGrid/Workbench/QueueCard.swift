@@ -3,17 +3,17 @@ import SwiftUI
 /// One post waiting in the queue, small: the author's picture and name, when it was posted, and the first line of
 /// what they wrote. As wide as the queue, one height.
 struct QueueCard: View {
-    static let height: CGFloat = 60
+    static let height: CGFloat = 46
 
     let post: QueuedPost
 
     var body: some View {
-        HStack(spacing: 9) {
-            WorkbenchAvatar(author: post.author, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 7) {
+            WorkbenchAvatar(author: post.author, size: 24)
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 3) {
                     Text(post.author.name)
-                        .font(.callout.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .lineLimit(1)
                     if post.author.badge != .none {
                         Image(systemName: "checkmark.seal.fill")
@@ -30,14 +30,62 @@ struct QueueCard: View {
                         .fixedSize()
                 }
                 Text(post.firstLine)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 9)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
+    }
+}
+
+/// One notification waiting in the workbench's notification queue, small: what happened and the post it is about,
+/// with, at its right (the edge its pile leaves showing), the kind's icon over who it is from.
+struct NoticeQueueCard: View {
+    let notice: XNotice
+
+    var body: some View {
+        HStack(spacing: 7) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(notice.line)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let time = notice.time {
+                        Text(time, format: .relative(presentation: .named))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                Text(notice.excerpt)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            ZStack(alignment: .bottomLeading) {
+                CachedImage(url: notice.actors.first?.avatar) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                }
+                .frame(width: 24, height: 24)
+                .clipShape(.circle)
+                Image(systemName: notice.symbol)
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 13, height: 13)
+                    .background(notice.color, in: .circle)
+                    .offset(x: -5, y: 3)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(maxWidth: .infinity)
+        .frame(height: QueueCard.height)
     }
 }

@@ -66,6 +66,9 @@ struct QueuedPost: Identifiable, Equatable {
     let views: String
     /// The post as X's page sent it, for its buttons (see ActionBar).
     var feed: FeedPost?
+    /// The posts after it in the same card of X's timeline (a thread, or replies shown with it), in order: one card
+    /// on the workbench, as on the timeline.
+    var following: [QueuedPost] = []
 }
 
 extension QueuedPost {
@@ -82,6 +85,14 @@ extension QueuedPost {
     /// A post as the timeline's cards read it from X's page (see FeedPost), in the workbench's terms. X's page does
     /// not say what a post replies to, a video's length, a link's site, or which check mark an account has (taken
     /// as blue).
+    /// One card of X's timeline: its first post, with the rest following it. Nil for a card with no post to show.
+    init?(card: FeedCard) {
+        let members = card.members.filter { $0.author != nil && !$0.path.isEmpty }
+        guard let first = members.first else { return nil }
+        self.init(feed: first)
+        following = members.dropFirst().map(QueuedPost.init(feed:))
+    }
+
     init(feed post: FeedPost) {
         let author = post.author
         let count = { (action: String) in post.actions[action]?.count ?? "" }

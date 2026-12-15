@@ -50,7 +50,7 @@ struct ContentView: View {
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
                 if model.workbenchShown {
-                    WorkbenchView(board: model.workbench, model: model, needsMore: model.workbenchNeedsMore, windowButtonsOver: !model.sidebarVisible)
+                    WorkbenchView(board: model.workbench, model: model, needsMore: model.workbenchNeedsMore)
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
@@ -65,13 +65,14 @@ struct ContentView: View {
                     detailWidth = $0.width
                     detailHeight = $0.height
                 }
-                .navigationTitle("XPostGrid")
+                .navigationTitle(model.workbenchShown ? L("工作台", "Workbench") : "XPostGrid")
                 .navigationSubtitle(model.status)
-                .toolbar { toolbar }
+                .toolbar { if model.workbenchShown { workbenchToolbar } else { toolbar } }
+                // On the workbench the toolbar lies on its dotted ground.
+                .toolbarBackgroundVisibility(model.workbenchShown ? .hidden : .automatic, for: .windowToolbar)
                 // Only the native cards scroll in the app, so the web views always keep the toolbar; the workbench
                 // has its own bar along the top in its place.
-                .toolbarVisibility(model.workbenchShown
-                                       || model.toolbarHidden && model.nativeCards && model.cardsEnabled && model.nativeTab == nil
+                .toolbarVisibility(model.toolbarHidden && model.nativeCards && model.cardsEnabled && model.nativeTab == nil
                                        ? .hidden : .visible,
                                    for: .windowToolbar)
         }
@@ -94,6 +95,14 @@ struct ContentView: View {
                 installed = false
             }
             await model.translationDownloadFinished(installed: installed)
+        }
+    }
+
+    /// The workbench's toolbar: besides the sidebar's toggle and its title, what the posts seen add up to.
+    @ToolbarContentBuilder
+    private var workbenchToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            WorkbenchToolbarSummary(board: model.workbench)
         }
     }
 
