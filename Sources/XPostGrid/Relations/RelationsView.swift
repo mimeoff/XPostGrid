@@ -593,7 +593,10 @@ struct RelationsView: View {
     }
 
     /// As under the native cards (NativeFeedView).
-    private var backdrop: some View {
+    private var backdrop: some View { Self.backdrop(dark: dark) }
+
+    /// The ground the app's own tabs share (relations, replies).
+    static func backdrop(dark: Bool) -> some View {
         ZStack {
             (dark ? Color(red: 0.067, green: 0.071, blue: 0.082) : Color(red: 0.941, green: 0.945, blue: 0.957))
             LinearGradient(colors: [Color.blue.opacity(dark ? 0.07 : 0.05), .clear], startPoint: .top, endPoint: .center)
@@ -603,7 +606,7 @@ struct RelationsView: View {
 }
 
 /// A part of the overview: a title, an optional note beside it, and its content on a card's surface.
-private struct Panel<Content: View>: View {
+struct Panel<Content: View>: View {
     let title: String
     let note: String?
     @ViewBuilder let content: Content

@@ -896,6 +896,9 @@ function startReader() {
     document.addEventListener('xpostgrid:ties', event => {
         if (typeof event.detail === 'string' && event.detail.length < 1_000_000) bridge.send('reader:ties', event.detail);
     });
+    document.addEventListener('xpostgrid:replies', event => {
+        if (typeof event.detail === 'string' && event.detail.length < 2_000_000) bridge.send('reader:replies', event.detail);
+    });
     // X's player asking for one video segment over and over (see PageScripts.swift): reported for the app's log.
     document.addEventListener('xpostgrid:segment-loop', event => bridge.send('reader:segment-loop', event.detail));
     document.addEventListener('xpostgrid:avatars', event => {

@@ -49,7 +49,7 @@ final class NoticeCenter: ObservableObject {
     }
 
     /// Two notifications of one kind about one post (or person): later news of the same thing.
-    private static func sameSubject(_ a: XNotice, _ b: XNotice) -> Bool {
+    static func sameSubject(_ a: XNotice, _ b: XNotice) -> Bool {
         guard let link = a.link, link == b.link, a.kind == b.kind else { return false }
         // Replies and mentions are each a post of their own, with their own link: never the same.
         return a.kind != .reply && a.kind != .mention

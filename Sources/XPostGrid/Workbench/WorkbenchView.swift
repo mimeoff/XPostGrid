@@ -138,7 +138,8 @@ struct WorkbenchView: View {
                           else { withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } }
                       },
                       drop: { notice in withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } },
-                      open: { model.openWorkbenchNotice($0) })
+                      open: { model.openWorkbenchNotice($0) },
+                      opensAtClick: \.opensOnClick)
         }
     }
 

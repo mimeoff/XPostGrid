@@ -215,10 +215,12 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
         if scrollView.contentInsets.top != topInset {
             scrollView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
         }
+        let stats = Self.isReplies(timeline) ? profile.map { ReplyStats(cards: new, owner: $0.handle) } : nil
         if timeline != self.timeline {
             let switched = self.timeline != nil
             self.timeline = timeline
             self.profile = profile
+            replyStats = stats
             cards = new
             arrivals = [:]
             layout.reset()
@@ -228,14 +230,19 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
             reportBottom()
             return
         }
-        if profile != self.profile {
+        if profile != self.profile || (stats != nil) != (replyStats != nil) {
             // The cards under it move with its height, keeping what is being read in place.
             let anchor = anchorCard()
             self.profile = profile
+            replyStats = stats
             layout.invalidateLayout()
             layout.compute()
             showHeader()
             keep(anchor)
+        } else if stats != replyStats {
+            // Only what the strip says: the card keeps its height.
+            replyStats = stats
+            showHeader()
         }
         guard new != cards else { return }
         let old = cards
@@ -331,13 +338,21 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
     /// The profile card's height at the columns' width, none without a profile.
     func headerHeight(width: CGFloat) -> CGFloat {
         guard let profile else { return 0 }
-        return headerMeasurer.height(of: profile, model: model, width: width)
+        return headerMeasurer.height(of: profile, strip: replyStats != nil, model: model, width: width)
     }
 
     private func showHeader() {
         let header = collectionView.supplementaryView(forElementKind: ProfileHeaderElement.kind,
                                                       at: IndexPath(item: 0, section: 0)) as? ProfileHeaderElement
-        header?.show(profile, model: model, width: layout.headerFrame?.width ?? 0)
+        header?.show(profile, stats: replyStats, model: model, width: layout.headerFrame?.width ?? 0)
+    }
+
+    /// On a profile's Replies tab, what its replies loaded add up to, shown at the foot of its card.
+    private var replyStats: ReplyStats?
+
+    /// The timeline is a profile's Replies tab (its key is X's address, then the tab).
+    private static func isReplies(_ timeline: String) -> Bool {
+        timeline.split(separator: ":").first?.hasSuffix("/with_replies") == true
     }
 
     /// Cards not measured yet (far below what is on screen) are measured a few at a time while the feed is still,
@@ -430,7 +445,7 @@ final class FeedCollectionController: NSObject, NSCollectionViewDataSource, NSCo
                         at indexPath: IndexPath) -> NSView {
         let view = collectionView.makeSupplementaryView(ofKind: kind, withIdentifier: ProfileHeaderElement.identifier,
                                                         for: indexPath)
-        (view as? ProfileHeaderElement)?.show(profile, model: model, width: layout.headerFrame?.width ?? 0)
+        (view as? ProfileHeaderElement)?.show(profile, stats: replyStats, model: model, width: layout.headerFrame?.width ?? 0)
         return view
     }
 

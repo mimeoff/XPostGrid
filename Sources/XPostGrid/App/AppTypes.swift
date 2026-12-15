@@ -108,11 +108,13 @@ enum Theme: String {
 /// A tab of the app's own, added after X's topics in the toolbar and shown over X's page.
 enum NativeTab: String {
     case relations = "native:relations"
+    case replies = "native:replies"
     case workbench = "native:workbench"
 
     var label: String {
         switch self {
         case .relations: L("关系", "Relations")
+        case .replies: L("回复分析", "Replies")
         case .workbench: L("流", "Stream")
         }
     }
@@ -120,6 +122,7 @@ enum NativeTab: String {
     var description: String {
         switch self {
         case .relations: L("关注者、正在关注、互相关注的统计和分类", "Followers, following and mutuals, counted and sorted")
+        case .replies: L("你回复了谁、多少次，以及回复收到的互动", "Whom you replied to, how often, and how your replies did")
         case .workbench: L("首页时间线和通知，逐张铺开", "Your home timeline and notifications, laid out card by card")
         }
     }

@@ -21,8 +21,11 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     let face: (Item) -> Face
     let take: (Item) -> Void
     let drop: (Item) -> Void
-    /// What a double click on a card does, if anything (a single click then waits a moment to tell them apart).
+    /// What a double click on a card does, if anything: a single click on one it differs for then waits a moment to
+    /// tell them apart (see `opensAtClick`).
     var open: ((Item) -> Void)?
+    /// The cards a single click opens just as a double click does (a reply, a follow): taken at once, not waited on.
+    var opensAtClick: ((Item) -> Bool)?
     /// Notes where each card shown stands, in the workbench's coordinate space.
     var report: ((String, CGRect) -> Void)?
     /// Where the queue's posts come from, to choose between in its name (the home timeline's tabs), if anything.
@@ -30,6 +33,8 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     var chooseSource: ((String) -> Void)?
 
     @State private var hovered: String?
+    /// A card clicked once, taken a moment later unless a second click opens it instead.
+    @State private var clicked: (id: String, take: Task<Void, Never>)?
     @State private var available: CGFloat = 0
 
     static var cardWidth: CGFloat { 196 }
@@ -137,18 +142,31 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
         row[index].id == hovered ? Double(row.count + 1) : Double(index)
     }
 
-    /// The deck, clicked: with a double-click action, single and double clicks told apart; without, a click takes
-    /// the card at once.
-    @ViewBuilder
+    /// The deck, clicked: a click takes the card at once, unless a double click does something else with it; then
+    /// the click waits the system's double-click time for a second one.
     private var deck: some View {
-        if open != nil {
-            cards.gesture(clicks)
-        } else {
-            cards.onTapGesture {
-                guard let item = pointed else { return }
+        cards.onTapGesture {
+            guard let item = pointed else { return }
+            if let clicked, clicked.id == item.id {
+                clicked.take.cancel()
+                self.clicked = nil
+                hovered = nil
+                open?(item)
+                return
+            }
+            guard open != nil, opensAtClick?(item) != true else {
                 hovered = nil
                 take(item)
+                return
             }
+            clicked?.take.cancel()
+            clicked = (item.id, Task { @MainActor in
+                try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+                guard !Task.isCancelled else { return }
+                clicked = nil
+                hovered = nil
+                take(item)
+            })
         }
     }
 
@@ -187,21 +205,6 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     /// The card under the pointer, as clicked.
     private var pointed: Item? {
         hovered.flatMap { id in items.first { $0.id == id } }
-    }
-
-    /// A click on a card takes it; with a double-click action, a double click does that instead.
-    private var clicks: some Gesture {
-        TapGesture(count: 2)
-            .onEnded {
-                guard let open, let item = pointed else { return }
-                hovered = nil
-                open(item)
-            }
-            .exclusively(before: TapGesture().onEnded {
-                guard let item = pointed else { return }
-                hovered = nil
-                take(item)
-            })
     }
 
     private func card(_ item: Item, index: Int, center: CGFloat) -> some View {

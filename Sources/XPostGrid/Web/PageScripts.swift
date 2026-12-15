@@ -78,6 +78,11 @@ let videoScript = #"""
         const ties = {};
         // Each post's view count, by its id: X's timeline no longer shows it on the post.
         const views = {};
+        // Posts that are replies, by their id: who wrote it, to whom, when, and how it was received; and each
+        // person's name, for those answered. For the app's record of the signed-in account's replies
+        // (ReplyLog.swift), which keeps only its own.
+        const replies = {};
+        const names = {};
         const walk = (node, depth) => {
             if (!node || typeof node !== 'object' || depth > 80) return;
             if (Array.isArray(node)) {
@@ -88,6 +93,20 @@ let videoScript = #"""
             const avatar = node.avatar?.image_url || node.legacy?.profile_image_url_https;
             if (typeof handle === 'string' && typeof avatar === 'string' && avatar.startsWith('https://')) {
                 avatars[handle.toLowerCase()] = avatar;
+            }
+            const name = node.core?.name || node.legacy?.name;
+            if (typeof handle === 'string' && typeof name === 'string') names[handle.toLowerCase()] = name;
+            const post = node.legacy;
+            const by = node.core?.user_results?.result?.core?.screen_name
+                || node.core?.user_results?.result?.legacy?.screen_name;
+            if (typeof node.rest_id === 'string' && typeof by === 'string'
+                && typeof post?.in_reply_to_status_id_str === 'string' && typeof post.in_reply_to_screen_name === 'string') {
+                replies[node.rest_id] = {
+                    by: by.toLowerCase(), to: post.in_reply_to_screen_name.toLowerCase(),
+                    at: Date.parse(post.created_at) / 1000 || 0,
+                    replies: post.reply_count || 0, reposts: (post.retweet_count || 0) + (post.quote_count || 0),
+                    likes: post.favorite_count || 0, views: Number(node.views?.count) || 0
+                };
             }
             if (typeof handle === 'string') {
                 // X's newer users carry relationship_perspectives (a tie it leaves out is false), older ones say it in
@@ -163,6 +182,13 @@ let videoScript = #"""
         }
         if (Object.keys(ties).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:ties', { detail: JSON.stringify(ties) }));
+        }
+        if (Object.keys(replies).length) {
+            const people = {};
+            for (const reply of Object.values(replies)) {
+                people[reply.to] = { name: names[reply.to] || null, avatar: avatars[reply.to] || null };
+            }
+            document.dispatchEvent(new CustomEvent('xpostgrid:replies', { detail: JSON.stringify({ replies, people }) }));
         }
     };
     const relevant = url => typeof url === 'string' && /\/i\/api\/|\/graphql\//.test(url);

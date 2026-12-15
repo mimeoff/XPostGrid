@@ -198,9 +198,10 @@ final class WorkbenchBoard: ObservableObject {
         if changed { retag() }
     }
 
-    func relation(of post: QueuedPost) -> Relation {
-        let handle = (post.author.handle.hasPrefix("@") ? String(post.author.handle.dropFirst()) : post.author.handle)
-            .lowercased()
+    func relation(of post: QueuedPost) -> Relation { relation(ofHandle: post.author.handle) }
+
+    func relation(ofHandle handle: String) -> Relation {
+        let handle = (handle.hasPrefix("@") ? String(handle.dropFirst()) : handle).lowercased()
         if let own = ownHandle, handle == own.lowercased() { return .own }
         let tie = apiTies[handle] ?? ties[handle]
         guard tie != nil || !ties.isEmpty else { return .unknown }
@@ -216,11 +217,23 @@ final class WorkbenchBoard: ObservableObject {
     private var knownNotices = Set<String>()
 
     /// Queues the notifications not queued before (X's list, newest first: the oldest of them is queued first).
+    /// Takes in X's newest notifications (newest first, as X lists them): new ones join the queue, the oldest
+    /// first; later news of a thing already queued (more people liked a post) takes the place of the earlier one
+    /// rather than coming twice, unless that one has been opened. The queue keeps the latest `keptNotices`.
     func receive(notices fetched: [XNotice]) {
-        let fresh = fetched.filter { knownNotices.insert($0.id).inserted }
-        guard !fresh.isEmpty else { return }
-        notices.append(contentsOf: fresh.reversed())
+        var notices = self.notices
+        for notice in fetched.reversed() where knownNotices.insert(notice.id).inserted {
+            if let index = notices.firstIndex(where: { !openedNotices.contains($0.id) && NoticeCenter.sameSubject($0, notice) }) {
+                notices[index] = notice
+            } else {
+                notices.append(notice)
+            }
+        }
+        if notices.count > Self.keptNotices { notices.removeFirst(notices.count - Self.keptNotices) }
+        if notices != self.notices { self.notices = notices }
     }
+
+    private static let keptNotices = 60
 
     func discardNotice(_ id: String) {
         notices.removeAll { $0.id == id }

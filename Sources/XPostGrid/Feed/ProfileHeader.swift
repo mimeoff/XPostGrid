@@ -8,6 +8,8 @@ struct ProfileHeaderView: View {
     let profile: ProfileInfo?
     let model: ReaderModel?
     let width: CGFloat
+    /// On the Replies tab: what its replies add up to, in a strip at the card's foot.
+    var stats: ReplyStats?
 
     /// From this width the card's parts sit side by side under the banner instead of one under another.
     static let wideWidth: CGFloat = 860
@@ -64,6 +66,10 @@ struct ProfileHeaderView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
                 .padding(.bottom, 16)
+            }
+            if let stats {
+                let own = model.ownHandle?.lowercased() == profile.handle.lowercased()
+                ReplyStatsStrip(stats: stats, open: own ? { model.selectTopic(NativeTab.replies.rawValue) } : nil)
             }
         }
         .frame(width: width, alignment: .leading)
@@ -277,6 +283,7 @@ final class ProfileHeaderElement: NSView, NSCollectionViewElement {
     static let identifier = NSUserInterfaceItemIdentifier("profileHeader")
     private let host = NSHostingView(rootView: ProfileHeaderView(profile: nil, model: nil, width: 0))
     private var profile: ProfileInfo?
+    private var stats: ReplyStats?
     private weak var model: ReaderModel?
 
     override init(frame: NSRect) {
@@ -293,14 +300,16 @@ final class ProfileHeaderElement: NSView, NSCollectionViewElement {
     /// The layout gives the card its place: at a new width (the window resized) it is drawn again for it.
     func apply(_ layoutAttributes: NSCollectionViewLayoutAttributes) {
         guard let model else { return }
-        show(profile, model: model, width: layoutAttributes.frame.width)
+        show(profile, stats: stats, model: model, width: layoutAttributes.frame.width)
     }
 
-    func show(_ profile: ProfileInfo?, model: ReaderModel, width: CGFloat) {
+    func show(_ profile: ProfileInfo?, stats: ReplyStats?, model: ReaderModel, width: CGFloat) {
         self.profile = profile
+        self.stats = stats
         self.model = model
-        let view = ProfileHeaderView(profile: profile, model: model, width: width)
-        guard view.profile != host.rootView.profile || view.width != host.rootView.width else { return }
+        let view = ProfileHeaderView(profile: profile, model: model, width: width, stats: stats)
+        guard view.profile != host.rootView.profile || view.width != host.rootView.width
+            || view.stats != host.rootView.stats else { return }
         host.rootView = view
     }
 }
@@ -309,16 +318,18 @@ final class ProfileHeaderElement: NSView, NSCollectionViewElement {
 @MainActor
 final class ProfileHeaderMeasurer {
     private let host = NSHostingController(rootView: ProfileHeaderView(profile: nil, model: nil, width: 0))
-    private var last: (profile: ProfileInfo, width: CGFloat, height: CGFloat)?
+    private var last: (profile: ProfileInfo, width: CGFloat, strip: Bool, height: CGFloat)?
 
     init() { host.sizingOptions = [] }
 
-    func height(of profile: ProfileInfo, model: ReaderModel, width: CGFloat) -> CGFloat {
-        if let last, last.profile == profile, last.width == width { return last.height }
-        host.rootView = ProfileHeaderView(profile: profile, model: model, width: width)
+    /// With `strip`, the Replies tab's stats strip is under it (always one height, whatever it says).
+    func height(of profile: ProfileInfo, strip: Bool, model: ReaderModel, width: CGFloat) -> CGFloat {
+        if let last, last.profile == profile, last.width == width, last.strip == strip { return last.height }
+        host.rootView = ProfileHeaderView(profile: profile, model: model, width: width,
+                                          stats: strip ? ReplyStats(cards: [], owner: "") : nil)
         let height = ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
         host.rootView = ProfileHeaderView(profile: nil, model: nil, width: 0)
-        last = (profile, width, height)
+        last = (profile, width, strip, height)
         return height
     }
 }

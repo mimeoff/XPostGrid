@@ -49,6 +49,11 @@ struct ContentView: View {
                         .transition(.opacity)
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
+                if model.repliesShown {
+                    ReplyAnalysisView(model: model, log: model.replyLog)
+                        .transition(.opacity)
+                        .zIndex(model.feed.overlay ? 0 : 2)
+                }
                 if model.workbenchShown {
                     WorkbenchView(board: model.workbench, model: model, needsMore: model.workbenchNeedsMore)
                         .transition(.opacity)

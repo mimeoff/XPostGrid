@@ -19,6 +19,8 @@ enum DebugProbe {
     static var showNotices: ((Int, Bool) -> Void)?
     /// For "//open /name/status/id": opens the post as a click on its card does; "//close" closes the sheet.
     static var openPost: ((String?) -> Void)?
+    /// For "//tab native:replies": goes to the account's own profile and opens one of the app's tabs there.
+    static var openTab: ((String) -> Void)?
     /// When the last "//open" was asked, for the post page's timings.
     static var opened = Date()
 
@@ -40,6 +42,11 @@ enum DebugProbe {
                 if script.hasPrefix("//notices") {
                     let words = script.dropFirst(9).split(separator: " ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     showNotices?(words.first.flatMap { Int($0) } ?? 3, words.contains("replies"))
+                    try? "ok".write(to: output, atomically: true, encoding: .utf8)
+                    return
+                }
+                if script.hasPrefix("//tab") {
+                    openTab?(script.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
                     try? "ok".write(to: output, atomically: true, encoding: .utf8)
                     return
                 }

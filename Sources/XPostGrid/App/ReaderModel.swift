@@ -8,10 +8,13 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var topics: [Topic] = []
     /// The signed-in account's followers and following, recorded as X's lists of them pass by.
     let relations = RelationStore()
+    /// The account's replies, as X's pages sent them (see ReplyLog).
+    let replyLog = ReplyLog()
     /// A tab of the app's own shown over X's page, from the toolbar's topics: the relations tab of the account's
     /// own profile, or the workbench of the home page.
     @Published private(set) var nativeTab: NativeTab?
     var relationsShown: Bool { nativeTab == .relations }
+    var repliesShown: Bool { nativeTab == .replies }
     var workbenchShown: Bool { nativeTab == .workbench }
     /// The workbench was asked for from the sidebar on another page: it opens once X has gone to the home page.
     private var workbenchRequested = false
@@ -21,24 +24,27 @@ final class ReaderModel: NSObject, ObservableObject {
         navItems.first(where: \.profile)?.path.split(separator: "/").first.map(String.init)
     }
 
-    /// The topics in the toolbar: X's, and on the account's own profile the relations tab after them. The workbench
-    /// is opened from the sidebar instead, and the toolbar shows no topics over it: they are the timeline's.
+    /// The topics in the toolbar: X's, and on the account's own profile the relations and replies tabs after them.
+    /// The workbench is opened from the sidebar instead, and the toolbar shows no topics over it: they are the
+    /// timeline's.
     var shownTopics: [Topic] {
         if workbenchShown { return [] }
-        guard let path = currentPath, let tab = nativeTab(for: path), tab == .relations, !topics.isEmpty else { return topics }
+        guard let path = currentPath, !topics.isEmpty else { return topics }
+        let tabs = nativeTabs(for: path).filter { $0 != .workbench }
+        guard !tabs.isEmpty else { return topics }
         let base = nativeTab != nil
             ? topics.map { Topic(id: $0.id, label: $0.label, selected: false, group: $0.group, description: $0.description) }
             : topics
-        return base + [Topic(id: tab.rawValue, label: tab.label, selected: nativeTab == tab, group: nil,
-                             description: tab.description)]
+        return base + tabs.map { Topic(id: $0.rawValue, label: $0.label, selected: nativeTab == $0, group: nil,
+                                       description: $0.description) }
     }
 
-    /// The app's own tab on a page of X, which stays open only there: the workbench on the home page (from the
-    /// sidebar), the relations on the account's own profile (from the toolbar).
-    private func nativeTab(for path: String) -> NativeTab? {
-        if path == "/home" { return .workbench }
-        if isOwnProfile(path) { return .relations }
-        return nil
+    /// The app's own tabs on a page of X, which stay open only there: the workbench on the home page (from the
+    /// sidebar), the relations and the replies on the account's own profile (from the toolbar).
+    private func nativeTabs(for path: String) -> [NativeTab] {
+        if path == "/home" { return [.workbench] }
+        if isOwnProfile(path) { return [.relations, .replies] }
+        return []
     }
     @Published private(set) var moreItems: [String] = []
     /// X's own left navigation, as the page last read it.
@@ -229,6 +235,15 @@ final class ReaderModel: NSObject, ObservableObject {
         DebugProbe.start(feed: webView)
         DebugProbe.replyPage = { [weak self] in self?.replyPage.webView }
         DebugProbe.postPage = { [weak self] in self?.postPage.webView }
+        DebugProbe.openTab = { [weak self] id in
+            guard let self, let own = self.ownHandle else { return }
+            self.nativeTab = nil
+            self.send("reader:nav-select", [["/" + own]])
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                self.selectTopic(id)
+            }
+        }
         DebugProbe.openPost = { [weak self] path in
             if let path { self?.openPost(path) } else { self?.post = nil }
         }
@@ -598,6 +613,9 @@ final class ReaderModel: NSObject, ObservableObject {
             workbench.learn(ties: found.mapValues {
                 RelationStore.Tie(followsMe: $0["followedBy"] ?? false, iFollow: $0["following"] ?? false)
             })
+        case "reader:replies":
+            guard let json = args.first as? String, let own = ownHandle else { return }
+            replyLog.learn(json, owner: own)
         case "reader:topics":
             guard let items = args.first as? [[String: Any]], items.count <= 80 else { return }
             topics = items.compactMap { item in
@@ -821,18 +839,18 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
-    /// Reads X's newest notifications into the workbench's notification queue now, and again every 45 seconds
-    /// while the workbench stays open (X's notifications page loaded out of sight each time, so not more often; a
-    /// rise in X's unread count reads them at once too, see showNewNotifications).
+    /// Reads X's newest notifications into the workbench's notification queue as it opens. New ones come as X's
+    /// unread count goes up (see showNewNotifications); X's notifications page, loaded out of sight for each read,
+    /// is read again only every five minutes besides, in case X's count missed one.
     func workbenchNotices() async {
         while !Task.isCancelled, workbenchShown {
             if !fetchingNotices {
                 fetchingNotices = true
                 let fetched = await noticeFetcher.fetch()
                 fetchingNotices = false
-                workbench.receive(notices: Array(fetched.prefix(20)))
+                workbench.receive(notices: fetched)
             }
-            try? await Task.sleep(for: .seconds(45))
+            try? await Task.sleep(for: .seconds(300))
         }
     }
 
@@ -892,9 +910,10 @@ final class ReaderModel: NSObject, ObservableObject {
         send("reader:nav-select", [["/" + handle]])
     }
 
-    /// Opens one of the account's own lists (followers, verified_followers, following) to record more of it.
+    /// Opens one of the account's own lists (followers, verified_followers, following, or its replies) to record
+    /// more of it.
     func openOwnList(_ list: String) {
-        guard let own = ownHandle, ["followers", "verified_followers", "following"].contains(list) else { return }
+        guard let own = ownHandle, ["followers", "verified_followers", "following", "with_replies"].contains(list) else { return }
         nativeTab = nil
         send("reader:nav-select", [["/\(own)/\(list)"]])
     }
@@ -963,7 +982,7 @@ final class ReaderModel: NSObject, ObservableObject {
         }
         let previous = currentPath
         currentPath = path
-        if let tab = nativeTab, nativeTab(for: path) != tab { nativeTab = nil }
+        if let tab = nativeTab, !nativeTabs(for: path).contains(tab) { nativeTab = nil }
         if workbenchRequested, path == "/home" {
             workbenchRequested = false
             nativeTab = .workbench
