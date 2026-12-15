@@ -229,6 +229,9 @@ final class ReaderModel: NSObject, ObservableObject {
         DebugProbe.start(feed: webView)
         DebugProbe.replyPage = { [weak self] in self?.replyPage.webView }
         DebugProbe.postPage = { [weak self] in self?.postPage.webView }
+        DebugProbe.openPost = { [weak self] path in
+            if let path { self?.openPost(path) } else { self?.post = nil }
+        }
         DebugProbe.showNotices = { [weak self] count, replies in
             Task { @MainActor in
                 guard let self else { return }

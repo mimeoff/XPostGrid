@@ -170,6 +170,11 @@ struct WorkbenchView: View {
             room = size
             board.setWidth(size.width)
         }
+        // The scroll view's own width as well: its scroll geometry is not always told of a resize (the window
+        // growing as the app opens left the desk laid out for a narrower one, its columns to the left).
+        .onGeometryChange(for: CGFloat.self) { $0.size.width - Self.margin * 2 } action: { width in
+            board.setWidth(width)
+        }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in offset = y }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.visibleRect.minY + geometry.contentInsets.top

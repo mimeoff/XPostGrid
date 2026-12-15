@@ -283,8 +283,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             const reply = !article && (location.pathname.startsWith('/intent/') || location.pathname.startsWith('/compose/'));
             const key = document.querySelector(article ? '[data-testid="twitterArticleReadView"]'
                 : reply ? '[data-testid="tweetTextarea_0"]' : 'article[data-testid="tweet"]');
-            const shape = key ? [document.documentElement.scrollHeight, Math.round(key.getBoundingClientRect().top),
-                document.querySelectorAll('img').length].join() : '';
+            // A post waits only for itself to settle, not for the replies coming in below it.
+            const post = !article && !reply;
+            const shape = key ? [post ? key.offsetHeight : document.documentElement.scrollHeight,
+                Math.round(key.getBoundingClientRect().top), (post ? key : document).querySelectorAll('img').length].join() : '';
             if (shape !== last) { last = shape; since = Date.now(); }
             if ((key && Date.now() - since >= 300) || Date.now() - started > 8000) {
                 // X's page (even its "page doesn't exist", where a kept page for posts rests) has a main part
@@ -534,6 +536,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     /// The page shows what the sheet asked for: back goes no further than this.
     private func showAsked() {
+        #if DEBUG_PROBE
+        if !replies { DebugProbe.time("shown") }
+        #endif
         ready = true
         historyStart = webView.backForwardList.backList.count
         updateBack()
@@ -592,6 +597,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     /// Loads X in the page, which starts it again: what was known about the page before goes.
     private func loadPage(_ url: URL, fresh: Bool = false) {
+        #if DEBUG_PROBE
+        if !replies { DebugProbe.time("load whole page \(url.path)") }
+        #endif
         ready = false
         started = false
         prepared = nil
@@ -670,6 +678,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             return
         }
         ready = false
+        #if DEBUG_PROBE
+        if !replies { DebugProbe.time("open, can switch: \(canSwitch), started: \(started), loading: \(webView.isLoading)") }
+        #endif
         guard canSwitch else {
             // Resting, loaded, but not known to be started: the ready script waits on X's page out of sight, which
             // may get no time to run while it has never been shown. X is asked directly.
@@ -687,9 +698,15 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             return
         }
         if replies { watch(url) }
+        #if DEBUG_PROBE
+        if !replies { DebugProbe.time("switch through X's history") }
+        #endif
         let task = switchTo(url)
         Task {
             let done = await task.value
+            #if DEBUG_PROBE
+            if !replies { DebugProbe.time("switch done: \(done)") }
+            #endif
             // The watchdog may have loaded the page meanwhile, which also ends the switch.
             guard inSheet, asked == url, !ready, done || !webView.isLoading else { return }
             if done { showAsked() } else { loadPage(url) }
@@ -741,28 +758,32 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     await pause(60);
     go(target);
     const replying = target.includes('in_reply_to');
-    // A post: its own post is on the page (its time links to it), the pictures in sight (pictures of people,
-    // photos, the reply box's) have come, and the page has been still for a moment; past three seconds, its own post
-    // is enough. X's "Something went wrong" instead: the page is loaded (see `open`).
+    // A post: its own post is on the page (its time links to it) and has been still for a moment, its own pictures
+    // in sight (its author's, its photos) come, or waited for no more than 0.4 s, after which they come in as it
+    // shows (a link's picture can take two seconds more, the author's one); past three seconds, its own post is
+    // enough. The replies below it are not waited for either: they come in as it shows. X's "Something went
+    // wrong" instead: the page is loaded (see `open`).
     const post = target.match(/^\/[^/]+\/status\/(\d+)/)?.[1];
-    let shape = '', still = 0;
+    let shape = '', still = 0, found = 0;
     while (post && Date.now() - started < 3000) {
         await pause(40);
         const main = document.querySelector('[role="main"]');
-        const own = document.querySelector(`article[data-testid="tweet"] a[href*="/status/${post}"]`);
+        const own = document.querySelector(`article[data-testid="tweet"] a[href*="/status/${post}"]`)?.closest('article');
         if (!own) {
             if (main && /出错了|出錯了|Something went wrong|Algo salió mal|問題が発生/.test(main.innerText)) return false;
             continue;
         }
-        const pictures = Array.from(main.querySelectorAll('img'))
+        found ||= Date.now();
+        const pictures = Array.from(own.querySelectorAll('img'))
             .filter(image => image.getBoundingClientRect().top < innerHeight);
-        const next = [document.documentElement.scrollHeight, pictures.length, pictures.every(image => image.complete)].join();
+        const loaded = pictures.every(image => image.complete) || Date.now() - found >= 400;
+        const next = [own.offsetHeight, pictures.length, loaded].join();
         if (next !== shape) {
             shape = next;
             still = Date.now();
             continue;
         }
-        if (pictures.every(image => image.complete) && Date.now() - still >= 150) return true;
+        if (loaded && Date.now() - still >= 150) return true;
     }
     if (post) return Boolean(document.querySelector(`article[data-testid="tweet"] a[href*="/status/${post}"]`));
     while (Date.now() - started < 2500) {
