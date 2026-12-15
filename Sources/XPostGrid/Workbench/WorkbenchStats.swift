@@ -1,91 +1,97 @@
 import SwiftUI
 
-/// What the posts seen on the workbench add up to: how many, by whom, of what kind, and how they were received
-/// (their likes and views as X counted them).
-struct WorkbenchStats: Equatable {
-    var passed = 0
-    var placed = 0
-    var queued = 0
-    /// The authors passed, the most often first, each once.
-    var authors: [QueuedPost.Author] = []
-    var authorCount = 0
-    var photos = 0
-    var videos = 0
-    var links = 0
-    var quotes = 0
-    var texts = 0
-    var likes = 0.0
-    var views = 0.0
+/// What the posts seen on the workbench add up to: how many, by whom, of what kind. A running tally, added to as
+/// each card is seen and kept between launches, so it adds up over time without keeping the posts themselves.
+struct WorkbenchStats: Codable {
+    enum Kind: String, Codable { case photos, videos, links, quotes, texts }
 
-    init() {}
-
-    init(passed posts: [QueuedPost], placed: Int, queued: Int) {
-        passed = posts.count
-        self.placed = placed
-        self.queued = queued
-        var counts: [String: (author: QueuedPost.Author, count: Int, first: Int)] = [:]
-        for (index, post) in posts.enumerated() {
-            let entry = counts[post.author.handle]
-            counts[post.author.handle] = (post.author, (entry?.count ?? 0) + 1, entry?.first ?? index)
-            switch post.content {
-            case .photos: photos += 1
-            case .video, .gif: videos += 1
-            case .link, .article: links += 1
-            case .quote: quotes += 1
-            case .none, .poll, .thread: texts += 1
-            }
-            likes += Self.number(post.likes)
-            views += Self.number(post.views)
-        }
-        authors = counts.values.sorted { ($0.count, -$0.first) > ($1.count, -$1.first) }.map(\.author)
-        authorCount = counts.count
+    private struct Tally: Codable {
+        let author: QueuedPost.Author
+        var count: Int
+        /// When the author was first seen (in posts passed), for the order among those seen as often.
+        let first: Int
     }
 
-    /// A count as X writes it: "1,804", "9.7万", "3亿", "12K", "1.2M".
-    static func number(_ text: String) -> Double {
-        var digits = text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
-        var factor = 1.0
-        for (suffix, value) in [("万", 1e4), ("亿", 1e8), ("K", 1e3), ("k", 1e3), ("M", 1e6), ("B", 1e9)]
-        where digits.hasSuffix(suffix) {
-            digits.removeLast(suffix.count)
-            factor = value
+    private(set) var passed = 0
+    private(set) var photos = 0
+    private(set) var videos = 0
+    private(set) var links = 0
+    private(set) var quotes = 0
+    private(set) var texts = 0
+    private var tallies: [String: Tally] = [:]
+    /// The handles of the authors seen most often, the most first: the few the bar shows.
+    private var top: [String] = []
+    private static let topCount = 8
+
+    var authorCount: Int { tallies.count }
+    var authors: [QueuedPost.Author] { top.compactMap { tallies[$0]?.author } }
+
+    static func kind(of post: QueuedPost) -> Kind {
+        switch post.content {
+        case .photos: .photos
+        case .video, .gif: .videos
+        case .link, .article: .links
+        case .quote: .quotes
+        case .none, .poll, .thread: .texts
         }
-        return (Double(digits) ?? 0) * factor
     }
 
-    /// A total, short: "12.3万" / "123K".
-    static func short(_ value: Double) -> String {
-        if Locale.current.language.languageCode == .chinese {
-            if value >= 1e8 { return String(format: "%.1f亿", value / 1e8) }
-            if value >= 1e4 { return String(format: "%.1f万", value / 1e4) }
-        } else {
-            if value >= 1e6 { return String(format: "%.1fM", value / 1e6) }
-            if value >= 1e3 { return String(format: "%.1fK", value / 1e3) }
+    mutating func add(_ author: QueuedPost.Author, _ kind: Kind) {
+        switch kind {
+        case .photos: photos += 1
+        case .videos: videos += 1
+        case .links: links += 1
+        case .quotes: quotes += 1
+        case .texts: texts += 1
         }
-        return String(Int(value))
+        let handle = author.handle
+        var tally = tallies[handle] ?? Tally(author: author, count: 0, first: passed)
+        tally.count += 1
+        tallies[handle] = tally
+        passed += 1
+        // Only the few at the top are kept in order, so a card seen costs the same however many authors there are.
+        var top = self.top
+        if !top.contains(handle) {
+            guard top.count < Self.topCount || ranks(handle, above: top[top.count - 1]) else { return }
+            top.append(handle)
+        }
+        top.sort { ranks($0, above: $1) }
+        self.top = Array(top.prefix(Self.topCount))
+    }
+
+    private func ranks(_ a: String, above b: String) -> Bool {
+        guard let x = tallies[a], let y = tallies[b] else { return false }
+        return x.count != y.count ? x.count > y.count : x.first < y.first
     }
 }
 
-/// The workbench's bar along the top, in the title bar's band where the toolbar was: its name, and what the posts
-/// seen add up to.
 /// What the posts seen add up to, in the window toolbar while the workbench is open; nothing until one is seen.
 struct WorkbenchToolbarSummary: View {
+    /// The toolbar's two groups: what was seen, and what the account did with the posts.
+    enum Part { case seen, interactions }
+
     @ObservedObject var board: WorkbenchBoard
+    let part: Part
 
     var body: some View {
-        let stats = WorkbenchStats(passed: board.seen, placed: board.cards.count, queued: board.queue.count)
         Group {
-            if stats.passed > 0 { SeenSummary(stats: stats) }
+            switch part {
+            case .seen: if board.stats.passed > 0 { SeenSummary(stats: board.stats) }
+            case .interactions: MyInteractions(liked: board.liked.count, replied: board.replied.count)
+            }
         }
         .lineLimit(1)
         .monospacedDigit()
+        .font(.callout)
+        // Whole, never cut short to "…": the toolbar gives it the room it asks for.
+        .fixedSize()
         .padding(.horizontal, 6)
-        .animation(.smooth(duration: 0.25), value: stats)
+        .animation(.smooth(duration: 0.25), value: [board.stats.passed, board.liked.count, board.replied.count])
         .contentTransition(.numericText())
     }
 }
 
-/// What the posts seen add up to: how many, by whom, of what kind, and their likes and views.
+/// What the posts seen were: how many, by whom, of what kind.
 struct SeenSummary: View {
     let stats: WorkbenchStats
 
@@ -93,16 +99,9 @@ struct SeenSummary: View {
         HStack(spacing: 12) {
             (Text(L("已看过 ", "Seen ")).foregroundStyle(.secondary) + Text("\(stats.passed)").fontWeight(.semibold))
             authors
-            divider
+            Rectangle().fill(.separator).frame(width: 1, height: 14)
             kinds
-            divider
-            reception
         }
-        .font(.callout)
-    }
-
-    private var divider: some View {
-        Rectangle().fill(.separator).frame(width: 1, height: 14)
     }
 
     private var authors: some View {
@@ -138,23 +137,41 @@ struct SeenSummary: View {
                 .help(name)
         }
     }
+}
 
-    private var reception: some View {
-        HStack(spacing: 10) {
-            Label(WorkbenchStats.short(stats.likes), systemImage: "heart")
-                .labelStyle(StatLabelStyle())
-                .help(L("点赞合计", "Likes in all"))
-            Label(WorkbenchStats.short(stats.views), systemImage: "chart.bar")
-                .labelStyle(StatLabelStyle())
-                .help(L("浏览合计", "Views in all"))
+/// What the account did with the posts: how many it liked, how many it replied to, each in its colour.
+struct MyInteractions: View {
+    let liked: Int
+    let replied: Int
+
+    var body: some View {
+        HStack(spacing: 14) {
+            item("heart.fill", liked, .pink, L("我点赞", "Liked"), L("你点过赞的帖子", "Posts you liked"))
+            item("bubble.left.fill", replied, .blue, L("我回复", "Replied"), L("你回复过的帖子", "Posts you replied to"))
         }
+    }
+
+    private func item(_ symbol: String, _ count: Int, _ color: Color, _ name: String, _ help: String) -> some View {
+        Label {
+            HStack(spacing: 4) {
+                Text(name).foregroundStyle(.secondary)
+                Text("\(count)").fontWeight(.semibold)
+            }
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .labelStyle(StatLabelStyle(tint: color))
+        .help(help)
     }
 }
 
 private struct StatLabelStyle: LabelStyle {
+    /// The icon's colour; secondary without one.
+    var tint: Color?
+
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {
-            configuration.icon.foregroundStyle(.secondary).imageScale(.small)
+            configuration.icon.foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary)).imageScale(.small)
             configuration.title
         }
     }

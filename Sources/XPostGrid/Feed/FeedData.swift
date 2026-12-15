@@ -215,6 +215,8 @@ struct FeedPost: Codable, Equatable, Identifiable {
     var photos: [Media]
     var video: Media?
     var link: Link?
+    /// Its text is in another language and its translation is still coming (see timeline.js nativePost).
+    var translating: Bool?
     var quote: Quote?
     let actions: [String: Action]
 

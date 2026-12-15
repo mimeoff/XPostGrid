@@ -69,6 +69,16 @@ XPostGrid does not use the X API. It opens the X website inside the app, where y
 - Someone else's profile opened from another page (a people card, a name in a post) has a back button at the left of the toolbar (⌘[), which returns to the page it was opened from. Your own profile and the sidebar's pages have none.
 - Notification and people cards are queued and appear one after another, each fading in, rather than a whole batch at once.
 
+**Stream**
+- "Stream" in the sidebar deals the home timeline onto a desk card by card, with two 3D queues along the bottom: timeline posts on the left (in at the left, out at the right, each flying onto the desk) and notifications on the right. Click a queued card to place it at once, or drop it from the queue.
+- The timeline queue's name is a menu that switches X's home tab (For you, Following, pinned lists). Posts already queued stay; the new tab's posts join behind them.
+- A post in another language waits in the queue for its translation, so it reaches the desk translated and keeps its height there; one whose translation has not come in 10 seconds goes as it is.
+- When a card's height changes (a picture coming late, the original shown), every card stays in its column and only the cards below it move, so the columns don't flicker while scrolling.
+- Each card's corner says how its author stands with you: ad, mutual, following, follows you, or new, as X's own data says. Clicking a card opens the post in the detail window; the card under the pointer turns to Liquid Glass.
+- The notification queue: replies, mentions and follows open at a click (a follow opens that profile); others close at a click and open at a double click. A notification you have replied to leaves the queue. The pop-up notification cards are not shown while Stream is open.
+- The toolbar shows two groups of stats: how many posts you have seen, from how many authors, and of what kind (text, photos, videos, links, quotes); and how many posts you liked and replied to. They add up across launches.
+- The desk, queues, stats and where you were reading are kept in ~/Library/Application Support/XPostGrid/workbench.json, and Stream opens where you left off.
+
 **Back to the X website at any time**
 - One click switches between the cards and X's own page. Messages, history and the other pages without cards use the X website directly.
 - Cards can also be drawn by the web page instead (web card mode), as an alternative to the native cards.
@@ -108,6 +118,7 @@ Sources/XPostGrid/
   Web/
     PageScripts.swift     Scripts and helpers injected into the X page
   Notify/                 Pop-up cards for new notifications, and reading them from X's notifications page
+  Workbench/              Stream: the queues, the desk's masonry, its cards, stats and saving
   Translation/            Apple on-device translation and Google Translate
   Debug/                  Debug-only page inspection (./build.sh --debug-probe)
 Resources/

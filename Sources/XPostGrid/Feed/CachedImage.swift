@@ -9,6 +9,8 @@ struct CachedImage<Content: View, Placeholder: View>: View {
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
     @State private var image: NSImage?
+    /// Off where a view is only measured, never seen (the workbench's measuring): nothing is fetched there.
+    @Environment(\.loadsImages) private var loads
 
     init(url: URL?, @ViewBuilder content: @escaping (Image) -> Content,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
@@ -29,9 +31,18 @@ struct CachedImage<Content: View, Placeholder: View>: View {
         .task(id: url) {
             guard let url else { image = nil; return }
             if let cached = ImagePipeline.shared.cached(url) { image = cached; return }
-            let loaded = await ImagePipeline.shared.image(for: url)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+            guard loads else { return }
+            // A failed fetch (the network faltering, too many at once) is tried again while the picture is in
+            // view, a little later each time, rather than leaving the placeholder for good.
+            for delay in [0, 2, 5, 10, 20, 40] {
+                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+                guard !Task.isCancelled else { return }
+                if let loaded = await ImagePipeline.shared.image(for: url) {
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+                    return
+                }
+            }
         }
     }
 }
@@ -80,4 +91,9 @@ final class ImagePipeline {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: .zero)
     }
+}
+
+extension EnvironmentValues {
+    /// Whether CachedImage fetches its picture (off for views only measured).
+    @Entry var loadsImages = true
 }

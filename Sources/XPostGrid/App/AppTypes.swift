@@ -113,14 +113,14 @@ enum NativeTab: String {
     var label: String {
         switch self {
         case .relations: L("关系", "Relations")
-        case .workbench: L("工作台", "Workbench")
+        case .workbench: L("流", "Stream")
         }
     }
 
     var description: String {
         switch self {
         case .relations: L("关注者、正在关注、互相关注的统计和分类", "Followers, following and mutuals, counted and sorted")
-        case .workbench: L("你的工作台", "Your workbench")
+        case .workbench: L("首页时间线和通知，逐张铺开", "Your home timeline and notifications, laid out card by card")
         }
     }
 }

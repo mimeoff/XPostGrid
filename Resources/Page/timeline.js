@@ -849,6 +849,29 @@ function startReader() {
         nativePosts = new WeakMap();
         publishNativeSoon();
     });
+    // Counts change with nearly every response X sends, so only the copies of the posts whose count changed are
+    // read again, not every card.
+    document.addEventListener('xpostgrid:views', event => {
+        const changed = new Set();
+        try {
+            for (const [id, count] of Object.entries(JSON.parse(event.detail))) {
+                if (typeof count !== 'number' || postViews.get(id) === count) continue;
+                postViews.set(id, count);
+                changed.add(id);
+            }
+        } catch {
+            return;
+        }
+        while (postViews.size > 5000) postViews.delete(postViews.keys().next().value);
+        if (!changed.size) return;
+        let stale = false;
+        for (const copy of grid.querySelectorAll('.x-reader-card-content[data-x-reader-path]')) {
+            if (!changed.has(copy.dataset.xReaderPath.split('/').pop()) || !nativePosts.has(copy)) continue;
+            nativePosts.delete(copy);
+            stale = true;
+        }
+        if (stale) publishNativeSoon();
+    });
     document.addEventListener('xpostgrid:covers', event => {
         try {
             for (const [id, cover] of Object.entries(JSON.parse(event.detail))) {
@@ -1356,6 +1379,16 @@ const postLinks = new Map();
 const articleCovers = new Map();
 // Profile pictures by lowercased handle, from the same responses.
 const postAvatars = new Map();
+// Post id -> its view count, from X's API responses: X's timeline no longer shows it on the post.
+const postViews = new Map();
+
+// A count as X writes it: 8,322, 1.2万, 12万, 1.2亿 (or 12K, 1.2M).
+function viewCount(n) {
+    const short = (value, unit) => (value < 10 ? Math.floor(value * 10) / 10 : Math.floor(value)) + unit;
+    if (n < 10000) return n.toLocaleString('en-US');
+    if (uiChinese) return n < 1e8 ? short(n / 1e4, '万') : short(n / 1e8, '亿');
+    return n < 1e6 ? short(n / 1e3, 'K') : n < 1e9 ? short(n / 1e6, 'M') : short(n / 1e9, 'B');
+}
 
 // A card's copy only changes when it is replaced (on a change of the post) or when a translation is shown or
 // switched, so its data is kept until then instead of being read from the page for every card on each publish.
@@ -1428,6 +1461,10 @@ function nativePost(copy) {
             active: ['unlike', 'unretweet', 'removeBookmark'].includes(testid)
         };
     }
+    // X's timeline no longer shows a post's views on it: the count from its API, for the card's views button.
+    if (!actions.analytics?.count && postViews.has(id)) {
+        actions.analytics = { count: viewCount(postViews.get(id)), active: false };
+    }
     let quote = null;
     if (quoteRoot) {
         const quotePhoto = quoteRoot.querySelector('[data-testid="tweetPhoto"]');
@@ -1452,6 +1489,8 @@ function nativePost(copy) {
         text: plainText(main),
         runs: textRuns(main),
         note,
+        // Its text is in another language and its translation has not come yet (one that failed is not waited for).
+        translating: Boolean(main && needsTranslation(main) && translationCache.get(main.textContent) !== false),
         showMore: own('[data-testid="tweet-text-show-more-link"]').length > 0,
         // X wraps a video in a tweetPhoto too, and may show its poster as a plain image: neither is a photo of its own.
         photos: knownPhotos || own('[data-testid="tweetPhoto"]')

@@ -19,6 +19,8 @@ final class WorkbenchBoard: ObservableObject {
     struct Card: Identifiable, Equatable {
         var post: QueuedPost
         var frame: CGRect
+        /// The column it stands in, kept while the desk has as many columns.
+        var column = 0
         let placed: Date
         var id: String { post.id }
     }
@@ -36,8 +38,9 @@ final class WorkbenchBoard: ObservableObject {
     /// How tall the cards stand, from the top of the first to the bottom of the lowest.
     @Published private(set) var contentHeight: CGFloat = 0
 
-    /// The posts whose cards have been scrolled past (read, or at least seen), in that order, each once.
-    @Published private(set) var seen: [QueuedPost] = []
+    /// What the posts whose cards have been scrolled past (read, or at least seen) add up to, over every launch.
+    @Published private(set) var stats = WorkbenchStats()
+    /// The cards on the desk seen, so none is counted twice.
     private var seenIDs = Set<String>()
 
     /// The width the masonry has; setting another lays the cards out again (more or fewer columns).
@@ -61,10 +64,11 @@ final class WorkbenchBoard: ObservableObject {
     func measured(_ id: String, height: CGFloat) {
         let height = min(max(height.rounded(.up), WorkbenchCard.heights.lowerBound), WorkbenchCard.heights.upperBound)
         if heights[id] != height { heights[id] = height }
-        // A card on the desk measured again takes its new height, and the cards close up or make room.
+        // A card on the desk measured again takes its new height, and the cards below it in its column close up or
+        // make room. Every card stays in its column (see relayout): sending later cards to other columns would shift
+        // the whole desk at every change (the columns seemed to flicker as it scrolled).
         if let index = cards.firstIndex(where: { $0.id == id }), cards[index].frame.height != height {
-            cards[index].frame.size.height = height
-            withAnimation(.smooth(duration: 0.3)) { relayout() }
+            withAnimation(.smooth(duration: 0.25)) { relayout(changing: index, to: height) }
         }
     }
 
@@ -80,8 +84,18 @@ final class WorkbenchBoard: ObservableObject {
             || zip(old.following, new.following).contains { reshapes($0, $1) }
     }
 
-    /// Whether the next post to be placed has been measured, so it can be.
-    var nextMeasured: Bool { queue.first.map { heights[$0.id] != nil } ?? false }
+    /// The next post to be dealt: the first queued that is measured and whole, its translation come (one still
+    /// being translated waits, the posts behind it going first, so it reaches the desk translated and keeps its
+    /// height there), or that has waited long enough for it.
+    var nextID: String? {
+        let waited = Date().addingTimeInterval(-10)
+        return queue.first { post in
+            heights[post.id] != nil && (!post.translating || (arrived[post.id] ?? .distantPast) < waited)
+        }?.id
+    }
+
+    /// When each queued post came in.
+    private var arrived: [String: Date] = [:]
 
     /// Takes in the home timeline's cards, as its page sends them (all it holds, each time): posts not seen before
     /// join the end of the queue, in X's order; a post still queued takes X's latest version of it (its counts, a
@@ -95,6 +109,7 @@ final class WorkbenchBoard: ObservableObject {
         let onDesk = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.id, $0) })
         for card in cards {
             guard let queued = QueuedPost(card: card).map(tagged) else { continue }
+            noteLikes(queued)
             let id = queued.id
             if known.contains(id) {
                 if let at = index[id], queue[at] != queued {
@@ -108,6 +123,7 @@ final class WorkbenchBoard: ObservableObject {
                 continue
             }
             known.insert(id)
+            arrived[id] = .now
             index[id] = queue.count
             queue.append(queued)
         }
@@ -124,25 +140,19 @@ final class WorkbenchBoard: ObservableObject {
         relayout()
     }
 
-    /// Takes the post at the front of the queue and places its card where the next card goes. Returns whether
-    /// there was one.
+    /// Takes a waiting post out of the queue and places its card where the next card goes. Returns whether it was
+    /// waiting.
     @discardableResult
-    func placeNext() -> Bool {
-        guard !queue.isEmpty else { return false }
-        let post = queue.removeFirst()
-        let frame = place(height: heights[post.id] ?? 240)
+    func placeNow(_ id: String) -> Bool {
+        guard let at = queue.firstIndex(where: { $0.id == id }) else { return false }
+        let post = queue.remove(at: at)
+        arrived[id] = nil
+        let (frame, column) = place(height: heights[id] ?? 240)
         withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-            cards.append(Card(post: post, frame: frame, placed: .now))
+            cards.append(Card(post: post, frame: frame, column: column, placed: .now))
         }
         updateContentHeight()
         return true
-    }
-
-    /// Takes a waiting post out of the queue and places it on the desk at once, ahead of the rest.
-    func placeNow(_ id: String) {
-        guard let index = queue.firstIndex(where: { $0.id == id }) else { return }
-        queue.insert(queue.remove(at: index), at: 0)
-        placeNext()
     }
 
     /// Drops a waiting post from the queue, unread.
@@ -268,12 +278,34 @@ final class WorkbenchBoard: ObservableObject {
         return max(0, card.frame.minY + min(anchor.offset, card.frame.height))
     }
 
+    // MARK: What the account did
+
+    /// The posts the account liked (as X says with each post that comes in: its like button on), by path; one it
+    /// unliked leaves.
+    @Published private(set) var liked = Set<String>()
+    /// The posts the account replied to, by id: replies made in the reply sheet, and posts whose conversation shows
+    /// one of its replies.
+    @Published private(set) var replied = Set<String>()
+
+    private func noteLikes(_ post: QueuedPost) {
+        if let like = post.feed?.actions["like"], liked.contains(post.id) != like.active {
+            if like.active { liked.insert(post.id) } else { liked.remove(post.id) }
+        }
+        post.following.forEach(noteLikes)
+    }
+
+    func noteReplied(to id: String) {
+        if !replied.contains(id) { replied.insert(id) }
+    }
+
     /// Notes the cards that stand wholly above `line` (from the top of the cards) as seen.
     func markSeen(above line: CGFloat) {
+        var stats = self.stats
         for card in cards where card.frame.maxY <= line && !seenIDs.contains(card.id) {
             seenIDs.insert(card.id)
-            seen.append(card.post)
+            stats.add(card.post.author, WorkbenchStats.kind(of: card.post))
         }
+        if stats.passed != self.stats.passed { self.stats = stats }
     }
 
     /// The cards that stand, even in part, between `top` and `bottom` (from the top of the cards).
@@ -283,22 +315,31 @@ final class WorkbenchBoard: ObservableObject {
 
     // MARK: Placing
 
-    private func place(height: CGFloat) -> CGRect {
-        let column = bottoms.indices.min { bottoms[$0] < bottoms[$1] } ?? 0
+    /// Where a card of `height` goes: at the bottom of `column`, or of the column that ends highest.
+    private func place(height: CGFloat, in column: Int? = nil) -> (CGRect, Int) {
+        let column = column ?? bottoms.indices.min { bottoms[$0] < bottoms[$1] } ?? 0
         let frame = CGRect(x: left + CGFloat(column) * (Self.columnWidth + Self.gap), y: bottoms[column],
                            width: Self.columnWidth, height: height)
         bottoms[column] += height + Self.gap
-        return frame
+        return (frame, column)
     }
 
-    private func relayout() {
+    /// Lays the cards out at the width the desk has (one of them, at `index`, taking another height): each in the
+    /// column it stood in while the desk has as many columns, else from the start, each where the next card goes.
+    private func relayout(changing index: Int? = nil, to height: CGFloat = 0) {
         let count = max(1, Int((width + Self.gap) / (Self.columnWidth + Self.gap)))
         let used = CGFloat(count) * (Self.columnWidth + Self.gap) - Self.gap
         left = max(0, (width - used) / 2)
+        let keep = count == bottoms.count
         bottoms = Array(repeating: 0, count: count)
-        for index in cards.indices {
-            cards[index].frame = place(height: cards[index].frame.height)
+        // Laid out in a copy, assigned once: one change published, not one for each card.
+        var cards = self.cards
+        if let index { cards[index].frame.size.height = height }
+        for at in cards.indices {
+            let column = keep && cards[at].column < count ? cards[at].column : nil
+            (cards[at].frame, cards[at].column) = place(height: cards[at].frame.height, in: column)
         }
+        if cards != self.cards { self.cards = cards }
         updateContentHeight()
     }
 
@@ -309,6 +350,13 @@ final class WorkbenchBoard: ObservableObject {
 
     // MARK: Saving
 
+    /// What an earlier version kept of each post seen, in place of the running stats.
+    private struct SeenRecord: Codable {
+        let id: String
+        let author: QueuedPost.Author
+        let kind: WorkbenchStats.Kind
+    }
+
     private var saving: AnyCancellable?
     private var quitting: NSObjectProtocol?
 
@@ -317,7 +365,11 @@ final class WorkbenchBoard: ObservableObject {
     private struct Saved: Codable {
         var desk: [[FeedPost]]
         var queue: [[FeedPost]]
+        /// The cards on the desk seen.
         var seen: [String]
+        var stats: WorkbenchStats?
+        /// What an earlier version kept instead of `stats`: read once, to carry the count over.
+        var seenRecords: [SeenRecord]?
         var heights: [String: CGFloat]
         var known: [String]
         var notices: [XNotice]
@@ -326,6 +378,8 @@ final class WorkbenchBoard: ObservableObject {
         var ties: [String: [Bool]]?
         var anchor: String?
         var anchorOffset: Double?
+        var liked: [String]?
+        var replied: [String]?
     }
 
     /// The most cards kept on the desk (the latest), and posts and notifications remembered as come in.
@@ -348,14 +402,16 @@ final class WorkbenchBoard: ObservableObject {
         let kept = Set((desk + queue).map(\.id))
         let saved = Saved(desk: desk.map(Self.members),
                           queue: queue.map(Self.members),
-                          seen: seen.map(\.id).filter(kept.contains),
+                          seen: desk.map(\.id).filter(seenIDs.contains),
+                          stats: stats,
                           heights: heights.filter { kept.contains($0.key) },
                           known: Array(known.prefix(Self.keptKnown)),
                           notices: notices,
                           knownNotices: Array(knownNotices.prefix(Self.keptKnown)),
                           openedNotices: Array(openedNotices),
                           ties: apiTies.mapValues { [$0.followsMe, $0.iFollow] },
-                          anchor: anchor?.id, anchorOffset: anchor.map { Double($0.offset) })
+                          anchor: anchor?.id, anchorOffset: anchor.map { Double($0.offset) },
+                          liked: Array(liked), replied: Array(replied))
         do {
             try JSONEncoder().encode(saved).write(to: Self.file, options: .atomic)
         } catch {
@@ -378,9 +434,17 @@ final class WorkbenchBoard: ObservableObject {
                                                         height: heights[$0.id] ?? 240),
                                 placed: .distantPast) }
         queue = saved.queue.compactMap(post)
-        let byID = Dictionary(desk.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        seen = saved.seen.compactMap { byID[$0] }
-        seenIDs = Set(seen.map(\.id))
+        seenIDs = Set(saved.seen)
+        if let kept = saved.stats {
+            stats = kept
+        } else {
+            // Counted again from what an earlier version kept: its records of the posts seen, or failing those
+            // the cards on the desk seen.
+            let records = saved.seenRecords
+                ?? desk.filter { seenIDs.contains($0.id) }.map { SeenRecord(id: $0.id, author: $0.author, kind: WorkbenchStats.kind(of: $0)) }
+            records.forEach { stats.add($0.author, $0.kind) }
+            seenIDs.formUnion(records.map(\.id))
+        }
         known = Set(saved.known).union(desk.map(\.id)).union(queue.map(\.id))
         notices = saved.notices
         knownNotices = Set(saved.knownNotices).union(notices.map(\.id))
@@ -388,6 +452,9 @@ final class WorkbenchBoard: ObservableObject {
         let opened = Set(saved.openedNotices ?? [])
         notices.removeAll { opened.contains($0.id) }
         if let id = saved.anchor, let offset = saved.anchorOffset { savedAnchor = (id, CGFloat(offset)) }
+        liked = Set(saved.liked ?? [])
+        replied = Set(saved.replied ?? [])
+        (cards.map(\.post) + queue).forEach(noteLikes)
         apiTies = (saved.ties ?? [:]).compactMapValues { $0.count == 2 ? RelationStore.Tie(followsMe: $0[0], iFollow: $0[1]) : nil }
         relayout()
     }

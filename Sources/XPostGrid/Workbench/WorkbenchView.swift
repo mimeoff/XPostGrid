@@ -47,6 +47,8 @@ struct WorkbenchView: View {
     @State private var position = ScrollPosition()
     /// The scroll view's own offset, which `position` scrolls to: visibleTop less the content's insets.
     @State private var offset: CGFloat = 0
+    /// The home timeline's tabs, kept here from the model (which the view does not observe as a whole).
+    @State private var sources: [Topic] = []
 
     private static let margin: CGFloat = 24
 
@@ -93,6 +95,8 @@ struct WorkbenchView: View {
         .onDisappear { needsMore(false) }
         .task { await model.workbenchNotices() }
         .onReceive(model.relations.$revision) { _ in model.refreshWorkbenchTies() }
+        .onReceive(model.$topics.combineLatest(model.$currentPath).receive(on: RunLoop.main)
+            .map { _ in model.timelineSources }.removeDuplicates()) { sources = $0 }
         .overlay {
             if board.cards.isEmpty && board.queue.isEmpty {
                 VStack(spacing: 10) {
@@ -119,7 +123,9 @@ struct WorkbenchView: View {
                       face: { QueueCard(post: $0) },
                       take: { send($0.id) },
                       drop: { post in withAnimation(.smooth(duration: 0.25)) { board.discard(post.id) } },
-                      report: { frames.queue[$0] = $1 })
+                      report: { frames.queue[$0] = $1 },
+                      sources: sources,
+                      chooseSource: { model.selectTimelineSource($0) })
             QueuePile(title: L("通知", "Notifications"), symbol: "bell", items: board.notices, flow: .toLeft,
                       nextLabel: L("最早的一条通知", "The oldest notification"),
                       takeHelp: L("回复、关注：单击查看详情；其他：单击关闭，双击查看详情",
@@ -201,7 +207,7 @@ extension WorkbenchView {
     /// in the queue to its place, when both are in view. Returns whether there was one.
     @discardableResult
     fileprivate func send(_ id: String?) -> Bool {
-        guard let id = id ?? board.queue.first?.id else { return false }
+        guard let id = id ?? board.nextID else { return false }
         let from = frames.queue[id]
         board.placeNow(id)
         guard let card = board.cards.last, card.id == id else { return false }
@@ -229,7 +235,7 @@ extension WorkbenchView {
     }
 
     private var needsCard: Bool {
-        guard board.nextMeasured, room.height > 0 else { return false }
+        guard board.nextID != nil, room.height > 0 else { return false }
         return Self.margin + board.nextTop < visibleBottom + room.height / 4
     }
 }
@@ -303,6 +309,8 @@ private struct PostMeasure: View {
             }
         }
         .frame(width: WorkbenchCard.width, height: 1, alignment: .topLeading)
+        // Measured only: the pictures' places have their shapes already, so none is fetched here.
+        .environment(\.loadsImages, false)
         .hidden()
         .allowsHitTesting(false)
         .accessibilityHidden(true)

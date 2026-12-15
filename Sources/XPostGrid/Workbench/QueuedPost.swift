@@ -2,7 +2,7 @@ import Foundation
 
 /// A post waiting in the workbench's queue, as sent from the timeline: what X shows of it, by kind.
 struct QueuedPost: Identifiable, Equatable {
-    struct Author: Equatable {
+    struct Author: Equatable, Codable {
         let name: String
         let handle: String
         /// X's check mark: blue for a subscriber, gold for an organisation (whose picture X shows square).
@@ -11,7 +11,7 @@ struct QueuedPost: Identifiable, Equatable {
         var avatar: String?
     }
 
-    enum Badge: Equatable { case none, blue, gold }
+    enum Badge: String, Equatable, Codable { case none, blue, gold }
 
     /// The line X shows above a post.
     enum Context: Equatable {
@@ -72,6 +72,9 @@ struct QueuedPost: Identifiable, Equatable {
     /// How its author stands with the signed-in account, worked out as it is queued (see WorkbenchBoard.tagged),
     /// for its card's tags.
     var relation: WorkbenchBoard.Relation = .unknown
+
+    /// It, or a post following it, is still being translated.
+    var translating: Bool { feed?.translating == true || following.contains(where: \.translating) }
 }
 
 extension QueuedPost {

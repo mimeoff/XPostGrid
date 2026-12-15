@@ -76,6 +76,8 @@ let videoScript = #"""
         // How each person stands with the signed-in account, by handle, as X says it with every user it sends:
         // whether the account follows them, and they it.
         const ties = {};
+        // Each post's view count, by its id: X's timeline no longer shows it on the post.
+        const views = {};
         const walk = (node, depth) => {
             if (!node || typeof node !== 'object' || depth > 80) return;
             if (Array.isArray(node)) {
@@ -96,6 +98,9 @@ let videoScript = #"""
                 if (typeof following === 'boolean' || typeof followedBy === 'boolean') {
                     ties[handle.toLowerCase()] = { following: Boolean(following), followedBy: Boolean(followedBy) };
                 }
+            }
+            if (typeof node.rest_id === 'string' && typeof node.views?.count === 'string' && /^\d+$/.test(node.views.count)) {
+                views[node.rest_id] = Number(node.views.count);
             }
             const cover = node.article?.article_results?.result?.cover_media?.media_info;
             if (typeof node.rest_id === 'string' && typeof cover?.original_img_url === 'string' &&
@@ -152,6 +157,9 @@ let videoScript = #"""
         }
         if (Object.keys(avatars).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:avatars', { detail: JSON.stringify(avatars) }));
+        }
+        if (Object.keys(views).length) {
+            document.dispatchEvent(new CustomEvent('xpostgrid:views', { detail: JSON.stringify(views) }));
         }
         if (Object.keys(ties).length) {
             document.dispatchEvent(new CustomEvent('xpostgrid:ties', { detail: JSON.stringify(ties) }));

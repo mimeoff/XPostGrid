@@ -280,7 +280,24 @@ final class ReaderModel: NSObject, ObservableObject {
             return
         }
         nativeTab = nil
-        if id.hasPrefix("studio:") { studioClick = (id, Date().addingTimeInterval(1.5)) }
+        if Self.isStudio(id) { studioClick = (id, Date().addingTimeInterval(1.5)) }
+        send("reader:topic-select", [id])
+    }
+
+    /// The home timeline's own tabs (For you, Following, pinned lists), as X's page shows them, while on the home
+    /// page: what the workbench's timeline queue fills from.
+    var timelineSources: [Topic] {
+        guard currentPath == "/home" else { return [] }
+        return topics.filter { NativeTab(rawValue: $0.id) == nil && !Self.isStudio($0.id) }
+    }
+
+    /// A topic of X's Creator Studio, which is clicked on X's page as a person would.
+    private static func isStudio(_ id: String) -> Bool { id.hasPrefix("studio:") }
+
+    /// Switches the home timeline to another of its tabs, staying on the workbench: the posts already queued stay,
+    /// and the new tab's posts join the queue behind them.
+    func selectTimelineSource(_ id: String) {
+        guard isXURL(webView.url), currentPath == "/home" else { return }
         send("reader:topic-select", [id])
     }
 
@@ -436,6 +453,7 @@ final class ReaderModel: NSObject, ObservableObject {
     /// leave the workbench's queue, dealt with.
     private func answered(_ id: String?) {
         guard let id else { return }
+        workbench.noteReplied(to: id)
         for notice in workbench.notices where notice.link?.hasSuffix("/status/" + id) == true {
             workbench.discardNotice(notice.id)
         }

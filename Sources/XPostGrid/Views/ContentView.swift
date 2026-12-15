@@ -68,7 +68,7 @@ struct ContentView: View {
                     detailWidth = $0.width
                     detailHeight = $0.height
                 }
-                .navigationTitle(model.workbenchShown ? L("工作台", "Workbench") : "XPostGrid")
+                .navigationTitle(model.workbenchShown ? L("流", "Stream") : "XPostGrid")
                 .navigationSubtitle(model.status)
                 .toolbar { if model.workbenchShown { workbenchToolbar } else { toolbar } }
                 // On the workbench the toolbar lies on its dotted ground.
@@ -104,8 +104,13 @@ struct ContentView: View {
     /// The workbench's toolbar: besides the sidebar's toggle and its title, what the posts seen add up to.
     @ToolbarContentBuilder
     private var workbenchToolbar: some ToolbarContent {
+        // Two groups, each its own glass: what was seen, and how it was received.
         ToolbarItem(placement: .primaryAction) {
-            WorkbenchToolbarSummary(board: model.workbench)
+            WorkbenchToolbarSummary(board: model.workbench, part: .seen)
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            WorkbenchToolbarSummary(board: model.workbench, part: .interactions)
         }
     }
 

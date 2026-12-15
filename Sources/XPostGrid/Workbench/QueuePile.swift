@@ -25,6 +25,9 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     var open: ((Item) -> Void)?
     /// Notes where each card shown stands, in the workbench's coordinate space.
     var report: ((String, CGRect) -> Void)?
+    /// Where the queue's posts come from, to choose between in its name (the home timeline's tabs), if anything.
+    var sources: [Topic] = []
+    var chooseSource: ((String) -> Void)?
 
     @State private var hovered: String?
     @State private var available: CGFloat = 0
@@ -39,7 +42,7 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     private static var spacing: CGFloat { 12 }
     /// Room above and below the cards for their near edges, which perspective makes taller, and the lift.
     private static var depth: CGFloat { 14 }
-    private static var labelWidth: CGFloat { 52 }
+    private static var labelWidth: CGFloat { 64 }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -277,14 +280,41 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
 
     // MARK: Around it
 
-    /// The queue's name and size, and how many wait beyond the row, at the in end.
-    private var label: some View {
-        VStack(alignment: flow == .toRight ? .trailing : .leading, spacing: 3) {
+    /// The queue's name, or where its posts come from, with a menu to choose another.
+    @ViewBuilder
+    private var name: some View {
+        if let chooseSource, sources.count > 1 {
+            let current = sources.first(where: \.selected)
+            Menu {
+                TopicMenuItems(topics: sources, select: chooseSource)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: symbol)
+                    Text(current?.label ?? title).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(L("切换时间线：已在队列里的帖子不动，新帖子排在后面", "Switch timeline: posts already queued stay, new ones join behind"))
+        } else {
             Label(title, systemImage: symbol)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
+        }
+    }
+
+    /// The queue's name and size, and how many wait beyond the row, at the in end.
+    private var label: some View {
+        VStack(alignment: flow == .toRight ? .trailing : .leading, spacing: 3) {
+            name
             Text("\(items.count)")
                 .font(.headline)
                 .monospacedDigit()

@@ -49,10 +49,7 @@ struct TopicBar: View {
             if canScrollBack || canScrollForward {
                 arrow("chevron.right", enabled: canScrollForward) { scroll(by: 1) }
                 Menu {
-                    ForEach(model.shownTopics) { topic in
-                        Toggle(topic.label, isOn: Binding(get: { topic.selected },
-                                                          set: { _ in model.selectTopic(topic.id) }))
-                    }
+                    TopicMenuItems(topics: model.shownTopics) { model.selectTopic($0) }
                 } label: {
                     Image(systemName: "list.bullet")
                 }
@@ -108,6 +105,18 @@ struct TopicButton: View {
             Button(topic.label, action: action)
                 .buttonStyle(.glass)
                 .help(topic.description ?? topic.label)
+        }
+    }
+}
+
+/// Topics to choose between in a menu, the selected one checked.
+struct TopicMenuItems: View {
+    let topics: [Topic]
+    let select: (String) -> Void
+
+    var body: some View {
+        ForEach(topics) { topic in
+            Toggle(topic.label, isOn: Binding(get: { topic.selected }, set: { _ in select(topic.id) }))
         }
     }
 }
