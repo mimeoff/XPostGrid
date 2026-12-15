@@ -44,6 +44,9 @@ struct WorkbenchView: View {
     /// How far down the content the top and the bottom of what is in view are.
     @State private var visibleTop: CGFloat = 0
     @State private var visibleBottom: CGFloat = 0
+    @State private var position = ScrollPosition()
+    /// The scroll view's own offset, which `position` scrolls to: visibleTop less the content's insets.
+    @State private var offset: CGFloat = 0
 
     private static let margin: CGFloat = 24
 
@@ -78,6 +81,7 @@ struct WorkbenchView: View {
             if !ready {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
+                await goBackToWhereRead()
                 ready = true
             }
             deal()
@@ -144,6 +148,7 @@ struct WorkbenchView: View {
             .frame(maxWidth: .infinity, minHeight: board.contentHeight, maxHeight: board.contentHeight, alignment: .topLeading)
             .padding(Self.margin)
         }
+        .scrollPosition($position)
         .scrollIndicators(.never)
         // The cards fade out at the desk's top and bottom edges rather than being cut off.
         .mask {
@@ -159,11 +164,13 @@ struct WorkbenchView: View {
             room = size
             board.setWidth(size.width)
         }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in offset = y }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.visibleRect.minY + geometry.contentInsets.top
         } action: { _, top in
             visibleTop = top
             board.markSeen(above: top - Self.margin)
+            board.noteScroll(top: top - Self.margin)
         }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.visibleRect.maxY - geometry.contentInsets.bottom
@@ -207,6 +214,18 @@ extension WorkbenchView {
             flights.append(Flight(post: card.post, from: from, to: to))
         }
         return true
+    }
+
+    /// Scrolls the desk to where it was read to (when it was last open, or when the app last quit), the cards laid
+    /// out at this width. The scroll view's offset differs from visibleTop by the content's insets and margin, as
+    /// they stand now.
+    fileprivate func goBackToWhereRead() async {
+        defer { board.restored() }
+        guard let top = board.readTop, top > 0 else { return }
+        let inset = (visibleTop - Self.margin) - offset
+        let target = min(top - inset, max(0, Self.margin * 2 + board.contentHeight - room.height))
+        position.scrollTo(y: target)
+        try? await Task.sleep(for: .milliseconds(50))
     }
 
     private var needsCard: Bool {

@@ -224,6 +224,50 @@ final class WorkbenchBoard: ObservableObject {
         openedNotices.insert(id)
     }
 
+    // MARK: Where it was read to
+
+    /// How far down the cards the top of what is in view is (from the top of the cards), as the desk scrolls.
+    private var scrollTop: CGFloat = 0
+    /// Where the desk was read to when the app last quit, until the desk has been taken back there.
+    private var savedAnchor: (id: String, offset: CGFloat)?
+
+    private var scrollSave: Task<Void, Never>?
+
+    /// The desk scrolled: where it is read to is kept a moment after it stops.
+    func noteScroll(top: CGFloat) {
+        scrollTop = top
+        guard savedAnchor == nil else { return }
+        scrollSave?.cancel()
+        scrollSave = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    /// The desk is back where it was read to (or there was nowhere to go back to): from now on where it is read to
+    /// is where it is.
+    func restored() {
+        savedAnchor = nil
+    }
+
+    /// Where the desk is read to: the card at the top of what is in view (the leftmost one there), and how far
+    /// down it the top is. Kept by card, not by length: the desk may be laid out again at another width.
+    private var anchor: (id: String, offset: CGFloat)? {
+        if let savedAnchor { return savedAnchor }
+        let line = scrollTop
+        guard line > 0, let card = cards
+            .filter({ $0.frame.minY <= line && line < $0.frame.maxY + Self.gap })
+            .min(by: { $0.frame.minX < $1.frame.minX }) else { return nil }
+        return (card.id, line - card.frame.minY)
+    }
+
+    /// How far down the cards the desk should open: where it was read to, as the cards stand now.
+    var readTop: CGFloat? {
+        guard let anchor, let card = cards.first(where: { $0.id == anchor.id }) else { return nil }
+        return max(0, card.frame.minY + min(anchor.offset, card.frame.height))
+    }
+
     /// Notes the cards that stand wholly above `line` (from the top of the cards) as seen.
     func markSeen(above line: CGFloat) {
         for card in cards where card.frame.maxY <= line && !seenIDs.contains(card.id) {
@@ -280,6 +324,8 @@ final class WorkbenchBoard: ObservableObject {
         var knownNotices: [String]
         var openedNotices: [String]?
         var ties: [String: [Bool]]?
+        var anchor: String?
+        var anchorOffset: Double?
     }
 
     /// The most cards kept on the desk (the latest), and posts and notifications remembered as come in.
@@ -308,7 +354,8 @@ final class WorkbenchBoard: ObservableObject {
                           notices: notices,
                           knownNotices: Array(knownNotices.prefix(Self.keptKnown)),
                           openedNotices: Array(openedNotices),
-                          ties: apiTies.mapValues { [$0.followsMe, $0.iFollow] })
+                          ties: apiTies.mapValues { [$0.followsMe, $0.iFollow] },
+                          anchor: anchor?.id, anchorOffset: anchor.map { Double($0.offset) })
         do {
             try JSONEncoder().encode(saved).write(to: Self.file, options: .atomic)
         } catch {
@@ -337,7 +384,10 @@ final class WorkbenchBoard: ObservableObject {
         known = Set(saved.known).union(desk.map(\.id)).union(queue.map(\.id))
         notices = saved.notices
         knownNotices = Set(saved.knownNotices).union(notices.map(\.id))
-        openedNotices = Set(saved.openedNotices ?? []).intersection(notices.map(\.id))
+        // Opened ones were dealt with (their sheet closed when the app quit, if not before).
+        let opened = Set(saved.openedNotices ?? [])
+        notices.removeAll { opened.contains($0.id) }
+        if let id = saved.anchor, let offset = saved.anchorOffset { savedAnchor = (id, CGFloat(offset)) }
         apiTies = (saved.ties ?? [:]).compactMapValues { $0.count == 2 ? RelationStore.Tie(followsMe: $0[0], iFollow: $0[1]) : nil }
         relayout()
     }

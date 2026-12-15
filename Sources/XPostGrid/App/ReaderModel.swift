@@ -54,15 +54,37 @@ final class ReaderModel: NSObject, ObservableObject {
     @Published private(set) var active: Destination? = .home
     @Published private(set) var status = ""
     @Published private(set) var cardsEnabled = true { didSet { coverChanged() } }
-    @Published var post: PostRequest?
+    @Published var post: PostRequest? {
+        didSet {
+            // A notification opened from the workbench's queue leaves it once its sheet is closed: dealt with.
+            if post == nil, let id = openedNotice {
+                openedNotice = nil
+                workbench.discardNotice(id)
+            }
+        }
+    }
+    /// The notification from the workbench's queue whose sheet is open.
+    private var openedNotice: String?
     /// X's reply composer, in a page of its own that is kept: a reply opens in it in a sheet over the cards, at
     /// once, and X's page under the cards is left as it is. Started a little after launch.
     /// A post, opened from a card, in a page of its own that is kept, like the reply page: X is not started again
     /// for each one.
-    private(set) lazy var postPage = PostPage(kind: .post)
+    private(set) lazy var postPage: PostPage = {
+        let page = PostPage(kind: .post)
+        page.onReplySent = { [weak self] to in self?.answered(to) }
+        // A post opened (from a notification) that the account has answered already: dealt with.
+        page.onRepliers = { [weak self] path, repliers in
+            guard let self, let own = self.ownHandle?.lowercased(), repliers.contains(own) else { return }
+            self.answered(path.split(separator: "/").last.map(String.init))
+        }
+        return page
+    }()
     private(set) lazy var replyPage: PostPage = {
         let page = PostPage(kind: .reply)
-        page.onReplySent = { [weak self] in self?.replySent() }
+        page.onReplySent = { [weak self] to in
+            self?.answered(to)
+            self?.replySent()
+        }
         return page
     }()
     /// Set while the system should offer a translation language pack download.
@@ -410,6 +432,15 @@ final class ReaderModel: NSObject, ObservableObject {
         return URL(string: "https://x.com/intent/post?in_reply_to=\(id)")
     }
 
+    /// A post was answered (in the reply sheet, or with X's Reply on a post's page): the notifications about it
+    /// leave the workbench's queue, dealt with.
+    private func answered(_ id: String?) {
+        guard let id else { return }
+        for notice in workbench.notices where notice.link?.hasSuffix("/status/" + id) == true {
+            workbench.discardNotice(notice.id)
+        }
+    }
+
     /// X made the reply: its sheet closes.
     private func replySent() {
         guard post?.reply == true else { return }
@@ -743,7 +774,8 @@ final class ReaderModel: NSObject, ObservableObject {
             return seenUntil.map { time > $0 } ?? true
         }
         noticesSeenUntil = max(newest, seenUntil ?? newest)
-        notices.enqueue(fresh.reversed())
+        // On the workbench its notification queue has them: no pop-up over it.
+        if !workbenchShown { notices.enqueue(fresh.reversed()) }
         workbench.receive(notices: fetched)
         // The count may have gone up again while X's page was read.
         if let unread = unreadNotifications, unread > count { await showNewNotifications(upTo: unread) }
@@ -763,8 +795,9 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
-    /// Reads X's newest notifications into the workbench's notification queue now, and again every two minutes
-    /// while the workbench stays open.
+    /// Reads X's newest notifications into the workbench's notification queue now, and again every 45 seconds
+    /// while the workbench stays open (X's notifications page loaded out of sight each time, so not more often; a
+    /// rise in X's unread count reads them at once too, see showNewNotifications).
     func workbenchNotices() async {
         while !Task.isCancelled, workbenchShown {
             if !fetchingNotices {
@@ -773,7 +806,7 @@ final class ReaderModel: NSObject, ObservableObject {
                 fetchingNotices = false
                 workbench.receive(notices: Array(fetched.prefix(20)))
             }
-            try? await Task.sleep(for: .seconds(120))
+            try? await Task.sleep(for: .seconds(45))
         }
     }
 
@@ -786,14 +819,16 @@ final class ReaderModel: NSObject, ObservableObject {
     }
 
     /// A notification taken from the workbench's queue opens what it is about, as its card does when it pops up. It
-    /// stays in the queue, marked read.
+    /// stays in the queue, marked read, while its sheet is open, and leaves it when the sheet closes; one X shows only
+    /// on its own list leaves at once.
     func openWorkbenchNotice(_ notice: XNotice) {
         if let link = notice.target, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
             guard post == nil else { return }
             workbench.markOpened(notice.id)
             openInSheet(link)
+            if post != nil { openedNotice = notice.id }
         } else {
-            workbench.markOpened(notice.id)
+            workbench.discardNotice(notice.id)
             send("reader:nav-select", [["/notifications"]])
         }
     }

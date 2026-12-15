@@ -55,8 +55,11 @@ struct ContentView: View {
                         .zIndex(model.feed.overlay ? 0 : 2)
                 }
             }
+            // Not over the workbench, whose notification queue shows them.
             .overlay(alignment: .bottomTrailing) {
-                NoticeStack(center: model.notices, open: model.openNotice, reply: model.replyToNotice)
+                if !model.workbenchShown {
+                    NoticeStack(center: model.notices, open: model.openNotice, reply: model.replyToNotice)
+                }
             }
             .coordinateSpace(.named("detail"))
             .animation(.smooth(duration: 0.2), value: model.nativeCards && (model.feed.visible || model.startingUp))

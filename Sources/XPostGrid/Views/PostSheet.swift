@@ -208,8 +208,10 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         webView.evaluateJavaScript("document.querySelector('\(selector)')?.click(); 0", in: nil, in: readerWorld)
     }
 
-    /// For the reply page: called once X has made the reply (see `replyWatchScript`).
-    var onReplySent: () -> Void = {}
+    /// Called once X has made a post here (see `replyWatchScript`), with the id of the post it replies to, if it does.
+    var onReplySent: (String?) -> Void = { _ in }
+    /// A post's page shows its conversation: the post's path, and the handles (lowercased) of those who answered it.
+    var onRepliers: (String, Set<String>) -> Void = { _, _ in }
 
     let webView: WKWebView
     /// A page of its own for one sheet, or one kept for posts or for replies (see `init(kind:)`).
@@ -306,8 +308,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         const note = (status, text) => {
             let body = null;
             try { body = JSON.parse(text); } catch {}
-            if (status >= 200 && status < 300 && body?.data?.create_tweet?.tweet_results?.result) {
-                window.webkit.messageHandlers.xpgReplySent.postMessage(true);
+            const made = body?.data?.create_tweet?.tweet_results?.result;
+            if (status >= 200 && status < 300 && made) {
+                // The post it answers, if it is a reply.
+                const to = (made.tweet || made).legacy?.in_reply_to_status_id_str;
+                window.webkit.messageHandlers.xpgReplySent.postMessage(typeof to === 'string' ? to : '');
             }
         };
         const fetchFirst = window.fetch;
@@ -433,6 +438,18 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             if (!composing && /^\\/[^/]+\\/status\\/\\d+\\/?$/.test(location.pathname)) {
                 const list = document.querySelector('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')?.parentElement;
                 if (list) state.height = Math.ceil(list.getBoundingClientRect().bottom + window.scrollY + 12);
+                // Who answered the post in its conversation (the posts below it), so the app can tell the
+                // account's own reply is there.
+                state.path = location.pathname.replace(/\\/$/, '');
+                // The post itself is the article whose time links to this page; the posts above it are what it answers.
+                const articles = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+                const focal = articles.findIndex(article => Array.from(article.querySelectorAll('a[href] time'))
+                    .some(time => time.parentElement.getAttribute('href').toLowerCase() === state.path.toLowerCase()));
+                state.repliers = (focal >= 0 ? articles.slice(focal + 1) : [])
+                    .map(article => Array.from(article.querySelectorAll('[data-testid="User-Name"] a[href^="/"]'))
+                        .map(link => link.getAttribute('href').slice(1).toLowerCase())
+                        .find(handle => /^[a-z0-9_]{1,15}$/.test(handle)))
+                    .filter(Boolean).slice(0, 40);
             }
             const key = JSON.stringify(state);
             if (key === last) return;
@@ -458,6 +475,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     init(kind: Kind = .fresh) {
         self.kind = kind
         let controller = WKUserContentController()
+        // Only in the reply page: X takes fetch and XMLHttpRequest changed in its own pages for a privacy extension
+        // and shows its error page instead of the post (a post's page tells its replies by what it shows instead,
+        // see `onRepliers`).
         if kind == .reply {
             controller.addUserScript(WKUserScript(source: Self.replyWatchScript, injectionTime: .atDocumentStart,
                                                   forMainFrameOnly: true, in: .page))
@@ -484,7 +504,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         controller.add(MessageHandler { [weak self] body in self?.composerChanged(body as? [String: Any] ?? [:]) },
                        contentWorld: readerWorld, name: "postComposer")
         if replies {
-            controller.add(MessageHandler { [weak self] _ in self?.onReplySent() }, contentWorld: .page, name: "xpgReplySent")
+            controller.add(MessageHandler { [weak self] body in
+                self?.onReplySent((body as? String).flatMap { $0.isEmpty ? nil : $0 })
+            }, contentWorld: .page, name: "xpgReplySent")
         }
         observations = [
             webView.observe(\.canGoBack) { [weak self] _, _ in
@@ -536,6 +558,9 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     }
 
     private func composerChanged(_ state: [String: Any]) {
+        if let path = state["path"] as? String, let repliers = state["repliers"] as? [String], !repliers.isEmpty {
+            onRepliers(path, Set(repliers))
+        }
         if state["send"] != nil, (state["media"] as? Int ?? 0) != replyMedia.count { applyReplyMedia() }
         if let height = state["height"] as? Double, height > 0, height < 5000 { contentHeight = CGFloat(height) }
         guard let send = state["send"] as? String else {

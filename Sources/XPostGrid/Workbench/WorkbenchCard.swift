@@ -48,31 +48,35 @@ struct WorkbenchCard: View {
         }
         .frame(width: Self.width * unit, height: height.map { $0 * unit }, alignment: .topLeading)
         .clipShape(.rect(cornerRadius: 18 * unit, style: .continuous))
-        .background {
-            RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
-                .fill(colorScheme == .dark ? Color(white: 0.14) : .white)
-                .shadow(color: .black.opacity((colorScheme == .dark ? 0.4 : 0.12) * (hovering ? 1.6 : 1)),
-                        radius: (hovering ? 18 : 10) * unit, y: (hovering ? 8 : 4) * unit)
-        }
-        // Under the pointer a card on the desk lifts out of a rim of Liquid Glass: it can be opened.
-        .background {
-            if hovering {
-                Color.clear
-                    .glassEffect(.regular.tint(Color.accentColor.opacity(0.12)).interactive(),
-                                 in: .rect(cornerRadius: 24 * unit, style: .continuous))
-                    .padding(-6 * unit)
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-            }
-        }
+        .background { ground }
         .overlay {
             RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
-                .strokeBorder(hovering ? Color.white.opacity(colorScheme == .dark ? 0.18 : 0.7) : Color.primary.opacity(0.08),
-                              lineWidth: hovering ? 1.5 : 1)
+                .strokeBorder(hovering ? Color.white.opacity(colorScheme == .dark ? 0.16 : 0.8) : Color.primary.opacity(0.08),
+                              lineWidth: 1)
         }
         // Lifted, not scaled: a scaled card's text falls between pixels and blurs.
         .offset(y: hovering ? -2 * unit : 0)
         .animation(.spring(response: 0.3, dampingFraction: 0.75), value: hovering)
         .onHover { inside in hovering = model != nil && inside }
+    }
+
+    /// The card's ground. Under the pointer it turns to Liquid Glass: the solid ground fades out over glass tinted
+    /// toward it (white on a light desk, the card's grey on a dark one), so the text keeps its contrast.
+    private var ground: some View {
+        let shape = RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
+        let dark = colorScheme == .dark
+        let tint: Color = dark ? Color(white: 0.16).opacity(0.55) : Color.white.opacity(0.5)
+        let shadow: Double = (dark ? 0.4 : 0.12) * (hovering ? 1.6 : 1)
+        return ZStack {
+            if hovering {
+                shape.fill(.clear)
+                    .glassEffect(.regular.tint(tint).interactive(), in: shape)
+                    .transition(.opacity)
+            }
+            shape.fill(dark ? Color(white: 0.14) : .white)
+                .opacity(hovering ? 0 : 1)
+        }
+        .shadow(color: .black.opacity(shadow), radius: (hovering ? 18 : 10) * unit, y: (hovering ? 8 : 4) * unit)
     }
 
     /// What sets the post apart, at the card's top right: an ad, and how its author stands with the account:
