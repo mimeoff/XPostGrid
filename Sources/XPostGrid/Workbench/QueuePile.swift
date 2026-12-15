@@ -21,6 +21,8 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     let face: (Item) -> Face
     let take: (Item) -> Void
     let drop: (Item) -> Void
+    /// What a double click on a card does, if anything (a single click then waits a moment to tell them apart).
+    var open: ((Item) -> Void)?
     /// Notes where each card shown stands, in the workbench's coordinate space.
     var report: ((String, CGRect) -> Void)?
 
@@ -60,19 +62,13 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
 
     // MARK: What shows
 
-    /// A card turned as in the pile, as wide as it is seen.
-    private static var turnedWidth: CGFloat {
-        let (near, far) = halves(turn: turn)
-        return near + far
-    }
-
-    /// How many items fit the room with the narrowest strips: the next out, a strip each, the last card turned.
+    /// How many items fit the room with the narrowest strips: the next out, and a strip each.
     private var shownCount: Int {
         let room = available - Self.labelWidth - 10
         guard room > 0 else { return min(items.count, 8) }
-        let fixed = Self.cardWidth + Self.turnedWidth
+        let fixed = Self.cardWidth
         guard room > fixed else { return 1 }
-        return min(items.count, Int((room - fixed) / Self.strips.lowerBound) + 2)
+        return min(items.count, Int((room - fixed) / Self.strips.lowerBound) + 1)
     }
 
     /// The items shown, from the in end to the out end.
@@ -81,19 +77,19 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
     /// How much of each card in the pile shows.
     private var strip: CGFloat {
         let count = row.count
-        guard count > 2 else { return Self.strips.upperBound }
-        let room = available - Self.labelWidth - 10 - Self.cardWidth - Self.turnedWidth
-        return min(max(room / CGFloat(count - 2), Self.strips.lowerBound), Self.strips.upperBound)
+        guard count > 1 else { return Self.strips.upperBound }
+        let room = available - Self.labelWidth - 10 - Self.cardWidth
+        return min(max(room / CGFloat(count - 1), Self.strips.lowerBound), Self.strips.upperBound)
     }
 
     // MARK: The pile
 
-    /// How open a card is: 1 flat, 0 turned as in the pile. The next out (the last of the row) always lies flat.
-    private func openness(_ index: Int) -> Double {
-        index == row.count - 1 || row[index].id == hovered ? 1 : 0
+    /// Whether a card lies flat: the next out (the last of the row) always, and the one drawn out.
+    private func flat(_ index: Int) -> Bool {
+        index == row.count - 1 || row[index].id == hovered
     }
 
-    private func angle(_ index: Int) -> Double { Self.turn * (1 - openness(index)) }
+    private func angle(_ index: Int) -> Double { flat(index) ? 0 : Self.turn }
 
     /// A turned card's half widths as seen: the half toward the in end, turned toward the eye, grows; the other,
     /// turned away, shrinks (the turned half width, scaled by eye distance over its distance).
@@ -105,23 +101,32 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
         return (across * eye / (eye - toward), across * eye / (eye + toward))
     }
 
-    /// Each card's span and centre as seen, from the in end, and the row's width: after a flat card the next one
-    /// starts past it, after a turned one a strip further on. Flowing left, the row is mirrored.
-    private var layout: (starts: [CGFloat], centers: [CGFloat], ends: [CGFloat], width: CGFloat) {
-        var starts: [CGFloat] = [], centers: [CGFloat] = [], ends: [CGFloat] = []
+    /// Where the cards lie, in the deck: each card's span and centre as seen, and the row's width. The row is laid
+    /// out as it lies at rest (every card turned but the next out, a strip apart), so drawing a card out moves no
+    /// other: the one drawn out turns flat where it lies, as far toward the out end as it fits, over the others.
+    /// Flowing left, the row is mirrored.
+    private var layout: (lefts: [CGFloat], centers: [CGFloat], rights: [CGFloat], width: CGFloat) {
+        var lefts: [CGFloat] = [], centers: [CGFloat] = [], rights: [CGFloat] = []
         var x: CGFloat = 0
         let strip = strip
+        let (near, far) = Self.halves(turn: Self.turn)
+        let last = row.count - 1
         for index in row.indices {
-            let (near, far) = Self.halves(turn: angle(index))
-            starts.append(x)
-            centers.append(x + near)
-            ends.append(x + near + far)
-            let open = CGFloat(openness(index))
-            x += strip + (Self.cardWidth + Self.spacing - strip) * open
+            if index == last {
+                lefts.append(x); centers.append(x + Self.cardWidth / 2); rights.append(x + Self.cardWidth)
+            } else {
+                lefts.append(x); centers.append(x + near); rights.append(x + near + far)
+                x += strip
+            }
         }
-        let width = ends.max() ?? 0
-        guard flow == .toLeft else { return (starts, centers, ends, width) }
-        return (ends.map { width - $0 }, centers.map { width - $0 }, starts.map { width - $0 }, width)
+        let width = rights.max() ?? 0
+        // The card drawn out, flat over its place, kept within the row.
+        if let index = row.indices.first(where: { row[$0].id == hovered }), index != last {
+            let start = min(lefts[index], width - Self.cardWidth)
+            lefts[index] = start; centers[index] = start + Self.cardWidth / 2; rights[index] = start + Self.cardWidth
+        }
+        guard flow == .toLeft else { return (lefts, centers, rights, width) }
+        return (rights.map { width - $0 }, centers.map { width - $0 }, lefts.map { width - $0 }, width)
     }
 
     /// Bottom to top: each card lies on the one before it from the in end, and the card drawn out lies on them all.
@@ -129,7 +134,22 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
         row[index].id == hovered ? Double(row.count + 1) : Double(index)
     }
 
+    /// The deck, clicked: with a double-click action, single and double clicks told apart; without, a click takes
+    /// the card at once.
+    @ViewBuilder
     private var deck: some View {
+        if open != nil {
+            cards.gesture(clicks)
+        } else {
+            cards.onTapGesture {
+                guard let item = pointed else { return }
+                hovered = nil
+                take(item)
+            }
+        }
+    }
+
+    private var cards: some View {
         let (lefts, centers, rights, width) = layout
         return ZStack(alignment: .topLeading) {
             ForEach(Array(row.enumerated()), id: \.element.id) { index, item in
@@ -158,11 +178,27 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
             guard id != hovered else { return }
             withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { hovered = id }
         }
-        .onTapGesture {
-            guard let hovered, let item = items.first(where: { $0.id == hovered }) else { return }
-            self.hovered = nil
-            take(item)
-        }
+
+    }
+
+    /// The card under the pointer, as clicked.
+    private var pointed: Item? {
+        hovered.flatMap { id in items.first { $0.id == id } }
+    }
+
+    /// A click on a card takes it; with a double-click action, a double click does that instead.
+    private var clicks: some Gesture {
+        TapGesture(count: 2)
+            .onEnded {
+                guard let open, let item = pointed else { return }
+                hovered = nil
+                open(item)
+            }
+            .exclusively(before: TapGesture().onEnded {
+                guard let item = pointed else { return }
+                hovered = nil
+                take(item)
+            })
     }
 
     private func card(_ item: Item, index: Int, center: CGFloat) -> some View {
@@ -178,7 +214,11 @@ struct QueuePile<Item: Identifiable, Face: View>: View where Item.ID == String {
             .position(x: center, y: y)
             .zIndex(depthOrder(index))
             .contextMenu {
-                Button(takeHelp, systemImage: "arrow.up") { take(item) }
+                if let open {
+                    Button(L("查看详情", "Show Details"), systemImage: "arrow.up.forward.app") { open(item) }
+                } else {
+                    Button(takeHelp, systemImage: "arrow.up") { take(item) }
+                }
                 Button(L("移出队列", "Remove from Queue"), systemImage: "xmark") { drop(item) }
             }
             .help(next ? nextLabel + L("；点击", "; click: ") + takeHelp : takeHelp)

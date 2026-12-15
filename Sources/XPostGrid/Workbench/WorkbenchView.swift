@@ -88,6 +88,7 @@ struct WorkbenchView: View {
         .onChange(of: board.queue.count < Self.lowWater, initial: true) { _, low in needsMore(low) }
         .onDisappear { needsMore(false) }
         .task { await model.workbenchNotices() }
+        .onReceive(model.relations.$revision) { _ in model.refreshWorkbenchTies() }
         .overlay {
             if board.cards.isEmpty && board.queue.isEmpty {
                 VStack(spacing: 10) {
@@ -117,10 +118,17 @@ struct WorkbenchView: View {
                       report: { frames.queue[$0] = $1 })
             QueuePile(title: L("通知", "Notifications"), symbol: "bell", items: board.notices, flow: .toLeft,
                       nextLabel: L("最早的一条通知", "The oldest notification"),
-                      takeHelp: L("打开", "Open"),
-                      face: { NoticeQueueCard(notice: $0) },
-                      take: { model.openWorkbenchNotice($0) },
-                      drop: { notice in withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } })
+                      takeHelp: L("回复、关注：单击查看详情；其他：单击关闭，双击查看详情",
+                                  "A reply or follow: click to see it; others: click to close, double-click to see"),
+                      face: { NoticeQueueCard(notice: $0, opened: board.openedNotices.contains($0.id)) },
+                      // A reply, mention or follow opens at a click; another notification closes at a click, opens at a
+                      // double click.
+                      take: { notice in
+                          if notice.opensOnClick { model.openWorkbenchNotice(notice) }
+                          else { withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } }
+                      },
+                      drop: { notice in withAnimation(.smooth(duration: 0.25)) { board.discardNotice(notice.id) } },
+                      open: { model.openWorkbenchNotice($0) })
         }
     }
 

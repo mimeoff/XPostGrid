@@ -139,6 +139,9 @@ struct PostRequest: Identifiable {
     /// The page the sheet shows it in: one of its own, or one kept started for posts or for replies (see
     /// ReaderModel.postPage and replyPage).
     var page: PostPage.Kind = .fresh
+    /// The pictures of the post it is about (its photos, a video's still), for X's composer, which shows a post
+    /// replied to as text with a pic.x.com link in their place (see PostPage.replyMedia).
+    var media: [String] = []
 
     /// X's reply composer.
     var reply: Bool { page == .reply }

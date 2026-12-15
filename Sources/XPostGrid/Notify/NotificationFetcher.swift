@@ -2,12 +2,12 @@ import AppKit
 import WebKit
 
 /// A notification read from X's notifications page, for a pop-up card.
-struct XNotice: Identifiable, Equatable {
-    enum Kind: String {
+struct XNotice: Identifiable, Equatable, Codable {
+    enum Kind: String, Codable {
         case like, repost, follow, reply, mention, other
     }
 
-    struct Actor: Equatable {
+    struct Actor: Equatable, Codable {
         let name: String
         let avatar: URL?
     }

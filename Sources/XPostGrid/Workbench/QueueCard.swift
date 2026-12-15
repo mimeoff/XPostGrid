@@ -46,6 +46,8 @@ struct QueueCard: View {
 /// with, at its right (the edge its pile leaves showing), the kind's icon over who it is from.
 struct NoticeQueueCard: View {
     let notice: XNotice
+    /// Opened already: shown faded, with a tick.
+    var opened = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -63,11 +65,20 @@ struct NoticeQueueCard: View {
                             .fixedSize()
                     }
                 }
-                Text(notice.excerpt)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if opened {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .help(L("已读", "Read"))
+                    }
+                    Text(notice.excerpt)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
+            .opacity(opened ? 0.55 : 1)
             ZStack(alignment: .bottomLeading) {
                 CachedImage(url: notice.actors.first?.avatar) { image in
                     image.resizable().scaledToFill()

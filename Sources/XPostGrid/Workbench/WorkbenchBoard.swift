@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import Combine
 import SwiftUI
 
 /// What is on the workbench: the queue of the home timeline's posts still waiting, in X's order, and the cards on
@@ -9,6 +10,9 @@ import SwiftUI
 /// column that ended highest when it was placed. Every card's height is known before it is placed (measured), so
 /// where each stands is worked out here, once, and kept: the workbench draws only the cards near what is in view,
 /// at their places, and the rest are numbers (see WorkbenchView).
+///
+/// What is on it is kept between launches (see Saving): the workbench opens as it was left, and the timeline's new
+/// posts join its queue.
 @MainActor
 final class WorkbenchBoard: ObservableObject {
     /// A post placed on the workbench, where it stands (from the top left of the cards) and when it came.
@@ -41,6 +45,18 @@ final class WorkbenchBoard: ObservableObject {
     /// Where each column ends so far, the gap after its last card included.
     private var bottoms: [CGFloat] = [0]
     private var left: CGFloat = 0
+
+    init() {
+        restore()
+        // Kept a moment after each change (changes come in runs), and when the app quits.
+        saving = objectWillChange
+            .debounce(for: .seconds(2), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.save() }
+        quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.save() }
+        }
+    }
 
     func measured(_ id: String, height: CGFloat) {
         let height = min(max(height.rounded(.up), WorkbenchCard.heights.lowerBound), WorkbenchCard.heights.upperBound)
@@ -78,7 +94,7 @@ final class WorkbenchBoard: ObservableObject {
         var index = Dictionary(uniqueKeysWithValues: queue.enumerated().map { ($1.id, $0) })
         let onDesk = Dictionary(uniqueKeysWithValues: placed.enumerated().map { ($1.id, $0) })
         for card in cards {
-            guard let queued = QueuedPost(card: card) else { continue }
+            guard let queued = QueuedPost(card: card).map(tagged) else { continue }
             let id = queued.id
             if known.contains(id) {
                 if let at = index[id], queue[at] != queued {
@@ -134,6 +150,54 @@ final class WorkbenchBoard: ObservableObject {
         queue.removeAll { $0.id == id }
     }
 
+    /// How the posts' authors stand with the signed-in account (see RelationStore.ties), for the cards' tags, and
+    /// the account's own handle; none until both have been read.
+    @Published var ties: [String: RelationStore.Tie] = [:] {
+        didSet { retag() }
+    }
+    var ownHandle: String?
+
+    enum Relation { case unknown, own, mutual, following, follower, stranger }
+
+    /// The post with its author's relation worked out, as it is queued.
+    func tagged(_ post: QueuedPost) -> QueuedPost {
+        var post = post
+        post.relation = relation(of: post)
+        return post
+    }
+
+    /// Works the relations out again for every post, queued or on the desk, once the ties are read (or change).
+    private func retag() {
+        let queue = self.queue.map(tagged)
+        if queue != self.queue { self.queue = queue }
+        var cards = self.cards
+        for index in cards.indices { cards[index].post = tagged(cards[index].post) }
+        if cards != self.cards { self.cards = cards }
+    }
+
+    /// Ties as X's own responses gave them with the posts (see reader:ties): they come ahead of the record's.
+    private var apiTies: [String: RelationStore.Tie] = [:]
+
+    func learn(ties found: [String: RelationStore.Tie]) {
+        var changed = false
+        for (handle, tie) in found where apiTies[handle] != tie {
+            apiTies[handle] = tie
+            changed = true
+        }
+        if apiTies.count > Self.keptKnown { apiTies = Dictionary(uniqueKeysWithValues: apiTies.prefix(Self.keptKnown).map { ($0.key, $0.value) }) }
+        if changed { retag() }
+    }
+
+    func relation(of post: QueuedPost) -> Relation {
+        let handle = (post.author.handle.hasPrefix("@") ? String(post.author.handle.dropFirst()) : post.author.handle)
+            .lowercased()
+        if let own = ownHandle, handle == own.lowercased() { return .own }
+        let tie = apiTies[handle] ?? ties[handle]
+        guard tie != nil || !ties.isEmpty else { return .unknown }
+        guard let tie else { return .stranger }
+        return tie.followsMe && tie.iFollow ? .mutual : tie.iFollow ? .following : tie.followsMe ? .follower : .stranger
+    }
+
     // MARK: Notifications
 
     /// The notifications waiting, the oldest first (the next out), in the queue beside the posts'.
@@ -150,6 +214,14 @@ final class WorkbenchBoard: ObservableObject {
 
     func discardNotice(_ id: String) {
         notices.removeAll { $0.id == id }
+        openedNotices.remove(id)
+    }
+
+    /// The notifications in the queue that have been opened: they stay, marked read, until dropped.
+    @Published private(set) var openedNotices = Set<String>()
+
+    func markOpened(_ id: String) {
+        openedNotices.insert(id)
     }
 
     /// Notes the cards that stand wholly above `line` (from the top of the cards) as seen.
@@ -189,5 +261,84 @@ final class WorkbenchBoard: ObservableObject {
     private func updateContentHeight() {
         let height = max(0, (bottoms.max() ?? 0) - Self.gap)
         if contentHeight != height { contentHeight = height }
+    }
+
+    // MARK: Saving
+
+    private var saving: AnyCancellable?
+    private var quitting: NSObjectProtocol?
+
+    /// What is kept between launches. Each post as the page sent it (its card's posts), so it is read back with
+    /// the app's latest reading of them.
+    private struct Saved: Codable {
+        var desk: [[FeedPost]]
+        var queue: [[FeedPost]]
+        var seen: [String]
+        var heights: [String: CGFloat]
+        var known: [String]
+        var notices: [XNotice]
+        var knownNotices: [String]
+        var openedNotices: [String]?
+        var ties: [String: [Bool]]?
+    }
+
+    /// The most cards kept on the desk (the latest), and posts and notifications remembered as come in.
+    private static let keptCards = 400
+    private static let keptKnown = 5000
+
+    private static var file: URL {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("XPostGrid", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("workbench.json")
+    }
+
+    private static func members(_ post: QueuedPost) -> [FeedPost] {
+        ([post.feed] + post.following.map(\.feed)).compactMap { $0 }
+    }
+
+    private func save() {
+        let desk = cards.suffix(Self.keptCards).map(\.post)
+        let kept = Set((desk + queue).map(\.id))
+        let saved = Saved(desk: desk.map(Self.members),
+                          queue: queue.map(Self.members),
+                          seen: seen.map(\.id).filter(kept.contains),
+                          heights: heights.filter { kept.contains($0.key) },
+                          known: Array(known.prefix(Self.keptKnown)),
+                          notices: notices,
+                          knownNotices: Array(knownNotices.prefix(Self.keptKnown)),
+                          openedNotices: Array(openedNotices),
+                          ties: apiTies.mapValues { [$0.followsMe, $0.iFollow] })
+        do {
+            try JSONEncoder().encode(saved).write(to: Self.file, options: .atomic)
+        } catch {
+            NSLog("WORKBENCH cannot save: %@", "\(error)")
+        }
+    }
+
+    /// Puts back what was on the workbench when the app last quit: the desk's cards (laid out again once the
+    /// workbench has its width), the queues, what had been seen.
+    private func restore() {
+        guard let data = try? Data(contentsOf: Self.file),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        let post = { (members: [FeedPost]) -> QueuedPost? in
+            guard let first = members.first else { return nil }
+            return QueuedPost(card: FeedCard(id: first.path, members: members))
+        }
+        heights = saved.heights
+        let desk = saved.desk.compactMap(post)
+        cards = desk.map { Card(post: $0, frame: CGRect(x: 0, y: 0, width: Self.columnWidth,
+                                                        height: heights[$0.id] ?? 240),
+                                placed: .distantPast) }
+        queue = saved.queue.compactMap(post)
+        let byID = Dictionary(desk.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        seen = saved.seen.compactMap { byID[$0] }
+        seenIDs = Set(seen.map(\.id))
+        known = Set(saved.known).union(desk.map(\.id)).union(queue.map(\.id))
+        notices = saved.notices
+        knownNotices = Set(saved.knownNotices).union(notices.map(\.id))
+        openedNotices = Set(saved.openedNotices ?? []).intersection(notices.map(\.id))
+        apiTies = (saved.ties ?? [:]).compactMapValues { $0.count == 2 ? RelationStore.Tie(followsMe: $0[0], iFollow: $0[1]) : nil }
+        relayout()
     }
 }

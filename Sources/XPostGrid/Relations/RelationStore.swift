@@ -200,6 +200,21 @@ final class RelationStore: ObservableObject {
         return people
     }
 
+    /// How someone stands with the account, as the record has it.
+    struct Tie: Equatable {
+        var followsMe = false
+        var iFollow = false
+    }
+
+    /// The ties of everyone the record has for the account, by handle (lowercased, without "@").
+    func ties(handle: String) -> [String: Tie] {
+        var ties: [String: Tie] = [:]
+        for person in people(handle: handle) where person.followsMe || person.iFollow {
+            ties[person.handle.lowercased()] = Tie(followsMe: person.followsMe, iFollow: person.iFollow)
+        }
+        return ties
+    }
+
     func summary(handle: String, people: [RelationPerson]) -> RelationSummary {
         var summary = RelationSummary()
         let week = Date().addingTimeInterval(-7 * 86400)

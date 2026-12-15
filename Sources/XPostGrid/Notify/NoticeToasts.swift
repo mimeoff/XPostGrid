@@ -111,10 +111,7 @@ struct NoticeCard: View {
     @State private var appeared = Date()
 
     var body: some View {
-        Button {
-            if Date().timeIntervalSince(appeared) > 0.4 { open() }
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
                 kindIcon
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
@@ -146,8 +143,15 @@ struct NoticeCard: View {
             .padding(14)
             .frame(width: Self.width, alignment: .leading)
             .contentShape(.rect(cornerRadius: Self.radius))
-        }
-        .buttonStyle(.plain)
+        // A reply or mention opens at a click; another notification closes at a click and opens at a double click.
+        .gesture(TapGesture(count: 2).onEnded { if settled { open() } }
+            .exclusively(before: TapGesture().onEnded {
+                guard settled else { return }
+                if notice.opensOnClick { open() } else { close() }
+            }))
+        .help(notice.kind == .follow ? L("点击查看关注者的主页", "Click to see who followed")
+              : notice.opensOnClick ? L("点击查看详情", "Click to see it")
+                                  : L("单击关闭，双击查看详情", "Click to close, double-click to see it"))
         // Tinted with the window's colour: the cards and pictures under it would show through plain glass.
         .glassEffect(Self.glass.interactive(), in: .rect(cornerRadius: Self.radius, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
@@ -165,6 +169,9 @@ struct NoticeCard: View {
             if waiting > 0 { Button(L("全部关闭", "Close All"), action: clearAll) }
         }
     }
+
+    /// A click in the card's first moments was meant for the card before it (see appeared).
+    private var settled: Bool { Date().timeIntervalSince(appeared) > 0.4 }
 
     private var headline: String { notice.line }
     private var symbol: String { notice.symbol }
@@ -250,6 +257,19 @@ struct NoticeCard: View {
 }
 
 extension XNotice {
+    /// A reply or mention opens at a click: it is to be read and answered; so does a follow: who it is. Other
+    /// notifications (likes, reposts…) close at a click, as seen, and open at a double click.
+    var opensOnClick: Bool { kind == .reply || kind == .mention || kind == .follow }
+
+    /// Where it opens: what it is about on X; for a follow of several people at once (X gives no link), the first
+    /// one's profile.
+    var target: String? {
+        if let link { return link }
+        guard kind == .follow, let handle = actors.first?.name,
+              handle.range(of: #"^[A-Za-z0-9_]{1,15}$"#, options: .regularExpression) != nil else { return nil }
+        return "/" + handle
+    }
+
     /// What happened, in a line: for a reply or mention X shows the post itself, so the line says what it is.
     var line: String {
         switch kind {

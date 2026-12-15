@@ -868,6 +868,11 @@ function startReader() {
             bridge.send('reader:relations', event.detail, location.pathname);
         }
     });
+    // How the people in X's responses stand with the signed-in account (see PageScripts.swift), for the workbench's
+    // tags.
+    document.addEventListener('xpostgrid:ties', event => {
+        if (typeof event.detail === 'string' && event.detail.length < 1_000_000) bridge.send('reader:ties', event.detail);
+    });
     // X's player asking for one video segment over and over (see PageScripts.swift): reported for the app's log.
     document.addEventListener('xpostgrid:segment-loop', event => bridge.send('reader:segment-loop', event.detail));
     document.addEventListener('xpostgrid:avatars', event => {

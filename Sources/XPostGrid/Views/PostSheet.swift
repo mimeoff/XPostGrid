@@ -32,9 +32,10 @@ struct PostSheet: View {
         // The page stays hidden while X boots (a white page, its logo, a spinner, an empty composer that becomes the
         // reply a moment later) and fades in once what was asked for is on it; the sheet shows our spinner meanwhile.
         WebView(webView: page.webView)
-            // X's Drafts and Reply at the right end of X's tool bar's row (see `composerScript`).
+            // X's Drafts and Reply at the right end of X's tool bar's row (see `composerScript`), wherever X shows its
+            // composer: in a reply sheet, and in a post's when Reply is clicked on X's page.
             .overlay(alignment: .topTrailing) {
-                if request.reply, page.ready, let composer = page.composer, let row = composer.row {
+                if page.ready, let composer = page.composer, let row = composer.row {
                     replyButtons(composer)
                         .frame(height: row.height)
                         .padding(.top, row.top)
@@ -68,6 +69,7 @@ struct PostSheet: View {
             }
             .onAppear {
                 if request.page == .fresh { page.load(request.url, onFailure: onFailure) } else { page.open(request.url, onFailure: onFailure) }
+                page.replyMedia = request.media
                 // Escape closes the sheet even while the web page has keyboard focus.
                 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     if event.keyCode == 53 {
@@ -255,6 +257,15 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         margin-bottom: 4px !important;
     }
     html:has([data-x-reader-composer-bar]) [data-testid="toolBar"] { padding-right: 168px !important; }
+    /* The pictures of the post replied to, in place of X's pic.x.com link (see `composerScript`). */
+    [data-x-reader-reply-media] { display: flex; gap: 6px; margin-top: 8px; max-width: 100%; }
+    [data-x-reader-reply-media] img {
+        flex: 0 1 auto; min-width: 0; max-width: 100%; height: 150px; object-fit: cover;
+        border-radius: 14px; border: 1px solid rgba(128, 128, 128, 0.25);
+    }
+    [data-x-reader-reply-media][data-count="2"] img, [data-x-reader-reply-media][data-count="3"] img,
+    [data-x-reader-reply-media][data-count="4"] img { flex: 1 1 0; height: 120px; }
+    [data-x-reader-pic-link] { display: none !important; }
     """
 
     /// Says when the page is worth showing: the post (for an article its text, for a composer the composer) is there
@@ -367,6 +378,35 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                     }
                 }
             }
+            // X shows the post replied to as text, its pictures a pic.x.com link: the app's copy of them, in place
+            // of the link, under the text (outside the reply being written).
+            const media = composing && editor ? (globalThis.xpgReplyMedia || []) : [];
+            const shown = document.querySelector('[data-x-reader-reply-media]');
+            const text = media.length ? Array.from(document.querySelectorAll('[data-testid="tweetText"]'))
+                .find(node => !box || !box.contains(node)) : null;
+            if (text) {
+                for (const link of text.querySelectorAll('a')) {
+                    if (/^(https?:\\/\\/)?pic\\.(x|twitter)\\.com\\//.test(link.textContent.trim())) link.setAttribute('data-x-reader-pic-link', '');
+                }
+                const key = media.join(' ');
+                if (!shown || shown.dataset.key !== key || shown.previousElementSibling !== text) {
+                    shown?.remove();
+                    const strip = document.createElement('div');
+                    strip.setAttribute('data-x-reader-reply-media', '');
+                    strip.dataset.key = key;
+                    strip.dataset.count = String(Math.min(media.length, 4));
+                    for (const url of media.slice(0, 4)) {
+                        const image = document.createElement('img');
+                        image.src = url;
+                        image.addEventListener('load', queue);
+                        strip.appendChild(image);
+                    }
+                    text.after(strip);
+                }
+            } else {
+                shown?.remove();
+            }
+            state.media = media.length;
             if (button) {
                 let bar = button;
                 while (bar.parentElement && bar.parentElement !== document.body && !bar.parentElement.contains(editor)) bar = bar.parentElement;
@@ -481,7 +521,22 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         canGoBack = webView.canGoBack && webView.backForwardList.backList.count > historyStart
     }
 
+    /// The pictures of the post the sheet is about, which the page shows under the post replied to in X's composer
+    /// (see `composerScript`); put again when the page has lost them (X loaded again).
+    var replyMedia: [String] = [] {
+        didSet { applyReplyMedia() }
+    }
+
+    private func applyReplyMedia() {
+        Task {
+            _ = try? await webView.callAsyncJavaScript(
+                "globalThis.xpgReplyMedia = media; window.dispatchEvent(new Event('resize'));",
+                arguments: ["media": replyMedia], contentWorld: readerWorld)
+        }
+    }
+
     private func composerChanged(_ state: [String: Any]) {
+        if state["send"] != nil, (state["media"] as? Int ?? 0) != replyMedia.count { applyReplyMedia() }
         if let height = state["height"] as? Double, height > 0, height < 5000 { contentHeight = CGFloat(height) }
         guard let send = state["send"] as? String else {
             composer = nil
@@ -621,6 +676,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// is loaded instead.
     func reset() {
         inSheet = false
+        replyMedia = []
         watchdog?.cancel()
         failed = false
         ready = false

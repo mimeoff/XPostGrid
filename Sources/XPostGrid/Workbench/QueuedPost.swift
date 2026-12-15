@@ -69,6 +69,9 @@ struct QueuedPost: Identifiable, Equatable {
     /// The posts after it in the same card of X's timeline (a thread, or replies shown with it), in order: one card
     /// on the workbench, as on the timeline.
     var following: [QueuedPost] = []
+    /// How its author stands with the signed-in account, worked out as it is queued (see WorkbenchBoard.tagged),
+    /// for its card's tags.
+    var relation: WorkbenchBoard.Relation = .unknown
 }
 
 extension QueuedPost {

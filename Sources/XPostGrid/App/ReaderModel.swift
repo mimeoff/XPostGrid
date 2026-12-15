@@ -308,7 +308,16 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Opens an X page in the post sheet, unless the sheet is open already; a post in the page kept for posts.
     private func openInSheet(_ path: String, id: String? = nil) {
         guard post == nil, let url = URL(string: path, relativeTo: Self.home)?.absoluteURL else { return }
-        post = PostRequest(id: id ?? path, url: url, page: Self.isPostPath(path) ? .post : .fresh)
+        post = PostRequest(id: id ?? path, url: url, page: Self.isPostPath(path) ? .post : .fresh, media: media(of: path))
+    }
+
+    /// The pictures of a post the app has (on the workbench or in the timeline): its photos, a video's still.
+    private func media(of path: String) -> [String] {
+        let workbenchPosts = (workbench.cards.map(\.post) + workbench.queue).flatMap { [$0] + $0.following }
+        let found = workbenchPosts.first { $0.id == path }?.feed
+            ?? feed.posts.lazy.flatMap(\.members).first { $0.path == path }
+        guard let found else { return [] }
+        return found.photos.map(\.url) + (found.video.map { [$0.url] } ?? [])
     }
 
     func openPost(_ path: String) {
@@ -387,7 +396,7 @@ final class ReaderModel: NSObject, ObservableObject {
     /// Opens X's reply composer for a card's post, in the reply page's sheet.
     func reply(to path: String) {
         guard post == nil, let url = Self.replyURL(path) else { return }
-        post = PostRequest(id: path + "/reply", url: url, page: .reply)
+        post = PostRequest(id: path + "/reply", url: url, page: .reply, media: media(of: path))
     }
 
     /// The pointer is on a card's reply button: the reply page gets that reply ready out of sight.
@@ -526,6 +535,13 @@ final class ReaderModel: NSObject, ObservableObject {
             guard let json = args.first as? String, let path = args.dropFirst().first as? String,
                   let own = ownHandle else { return }
             relations.record(json: json, path: path, own: own)
+        case "reader:ties":
+            // As X said it with the posts it sent: ahead of the relations record, which may have missed some.
+            guard let json = args.first as? String,
+                  let found = try? JSONDecoder().decode([String: [String: Bool]].self, from: Data(json.utf8)) else { return }
+            workbench.learn(ties: found.mapValues {
+                RelationStore.Tie(followsMe: $0["followedBy"] ?? false, iFollow: $0["following"] ?? false)
+            })
         case "reader:topics":
             guard let items = args.first as? [[String: Any]], items.count <= 80 else { return }
             topics = items.compactMap { item in
@@ -614,7 +630,11 @@ final class ReaderModel: NSObject, ObservableObject {
             // Nothing that is shown changed (e.g. only cards that were the same again): the feed is left alone.
             if feed != self.feed { self.feed = feed }
             // The workbench's queue fills from the home timeline.
-            if feed.visible, currentPath == "/home" { workbench.receive(feed.posts) }
+            if feed.visible, currentPath == "/home" {
+                workbench.receive(feed.posts)
+                // The account is known by now: its ties, if not read yet (the workbench may have opened first).
+                if workbench.ties.isEmpty { refreshWorkbenchTies() }
+            }
             if loadEnded, nearBottom == true {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -733,7 +753,7 @@ final class ReaderModel: NSObject, ObservableObject {
     /// it can be liked, replied to and so on as on X), a profile there too, X's grouped notifications (more people
     /// liked a post) on X's own list. The card stays while another detail window is open.
     func openNotice(_ notice: XNotice) {
-        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
+        if let link = notice.target, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
             guard post == nil else { return }
             notices.dismiss()
             openInSheet(link)
@@ -757,14 +777,23 @@ final class ReaderModel: NSObject, ObservableObject {
         }
     }
 
-    /// A notification taken from the workbench's queue opens what it is about, as its card does when it pops up.
+    /// Reads how the workbench's authors stand with the account from the relations record (again as it changes).
+    func refreshWorkbenchTies() {
+        guard let own = ownHandle else { return }
+        workbench.ownHandle = own
+        let ties = relations.ties(handle: own)
+        if ties != workbench.ties { workbench.ties = ties }
+    }
+
+    /// A notification taken from the workbench's queue opens what it is about, as its card does when it pops up. It
+    /// stays in the queue, marked read.
     func openWorkbenchNotice(_ notice: XNotice) {
-        if let link = notice.link, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
+        if let link = notice.target, let url = URL(string: link, relativeTo: Self.home)?.absoluteURL, isXURL(url) {
             guard post == nil else { return }
-            workbench.discardNotice(notice.id)
+            workbench.markOpened(notice.id)
             openInSheet(link)
         } else {
-            workbench.discardNotice(notice.id)
+            workbench.markOpened(notice.id)
             send("reader:nav-select", [["/notifications"]])
         }
     }

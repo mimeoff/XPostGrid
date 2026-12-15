@@ -22,9 +22,24 @@ struct WorkbenchCard: View {
     var bare = false
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
 
     var body: some View {
-        if bare { single } else { card }
+        if bare { opening(single) } else { opening(card) }
+    }
+
+    /// A click on the post (but on its buttons, links and the like, which take their own) opens it in the detail
+    /// window, as a click on a timeline card does; a later post of a thread opens itself.
+    @ViewBuilder
+    private func opening(_ content: some View) -> some View {
+        if let model {
+            content
+                .contentShape(.rect)
+                .onTapGesture { model.openPost(post.id) }
+                .help(L("点击查看帖子详情", "Click to see the post"))
+        } else {
+            content
+        }
     }
 
     private var card: some View {
@@ -36,11 +51,70 @@ struct WorkbenchCard: View {
         .background {
             RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
                 .fill(colorScheme == .dark ? Color(white: 0.14) : .white)
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.4 : 0.12), radius: 10 * unit, y: 4 * unit)
+                .shadow(color: .black.opacity((colorScheme == .dark ? 0.4 : 0.12) * (hovering ? 1.6 : 1)),
+                        radius: (hovering ? 18 : 10) * unit, y: (hovering ? 8 : 4) * unit)
+        }
+        // Under the pointer a card on the desk lifts out of a rim of Liquid Glass: it can be opened.
+        .background {
+            if hovering {
+                Color.clear
+                    .glassEffect(.regular.tint(Color.accentColor.opacity(0.12)).interactive(),
+                                 in: .rect(cornerRadius: 24 * unit, style: .continuous))
+                    .padding(-6 * unit)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
         }
         .overlay {
             RoundedRectangle(cornerRadius: 18 * unit, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                .strokeBorder(hovering ? Color.white.opacity(colorScheme == .dark ? 0.18 : 0.7) : Color.primary.opacity(0.08),
+                              lineWidth: hovering ? 1.5 : 1)
+        }
+        // Lifted, not scaled: a scaled card's text falls between pixels and blurs.
+        .offset(y: hovering ? -2 * unit : 0)
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: hovering)
+        .onHover { inside in hovering = model != nil && inside }
+    }
+
+    /// What sets the post apart, at the card's top right: an ad, and how its author stands with the account:
+    /// following each other, followed, following the account, or neither: someone new, the one tag of strong
+    /// colour, to stand out. None for the account's own posts.
+    private var tagList: [(text: String, color: Color, strong: Bool)] {
+        var list: [(text: String, color: Color, strong: Bool)] = []
+        if post.promoted { list.append((L("广告", "Ad"), .orange, false)) }
+        switch post.relation {
+        case .mutual: list.append((L("互关", "Mutual"), .green, false))
+        case .following: list.append((L("已关", "Following"), .blue, false))
+        case .follower: list.append((L("被关", "Follows you"), .purple, false))
+        case .stranger: if !post.promoted { list.append((L("新人", "New"), .pink, true)) }
+        case .own, .unknown: break
+        }
+        return list
+    }
+
+    /// The tags as Liquid Glass capsules tinted with their colours: lightly, with the colour's text (deeper on a
+    /// light card, brighter on a dark one); a strong tag deeply, with white text.
+    @ViewBuilder
+    private var tags: some View {
+        let list = tagList
+        if !list.isEmpty {
+            let dark = colorScheme == .dark
+            GlassEffectContainer(spacing: 4 * unit) {
+                HStack(spacing: 4 * unit) {
+                    ForEach(list, id: \.text) { tag in
+                        Text(tag.text)
+                            .font(font(10, tag.strong ? .bold : .semibold))
+                            .foregroundStyle(tag.strong ? Color.white
+                                             : tag.color.mix(with: dark ? .white : .black, by: dark ? 0.3 : 0.25))
+                            .padding(.horizontal, 7 * unit)
+                            .frame(height: 19 * unit)
+                            .fixedSize()
+                            .glassEffect(.regular.tint(tag.color.opacity(tag.strong ? (dark ? 0.75 : 0.85)
+                                                                                    : (dark ? 0.3 : 0.18))),
+                                         in: .capsule)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -138,6 +212,8 @@ struct WorkbenchCard: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                Spacer(minLength: 4 * unit)
+                if !bare { tags }
             }
         }
     }
