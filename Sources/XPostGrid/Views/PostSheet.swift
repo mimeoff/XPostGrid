@@ -231,8 +231,11 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     private var inSheet = false
     /// X has shown a composer since the page was last loaded, so it can be taken to another without loading again.
     private var started = false
-    /// The reply the page shows, ready, having been taken there before the sheet asked (see `prepareReply`).
-    private var prepared: URL?
+    /// The reply the page shows, ready, having been taken there before the sheet asked (see `prepareReply`), and the
+    /// address X showed it at (its composer's, not the reply's).
+    private var prepared: (url: URL, page: URL?)?
+    /// The reply page was loaded to rest, and goes on to the reply asked for once X has started there.
+    private var openOnStart = false
     /// The last switch asked for; switches run one after another.
     private var switching: (url: URL, task: Task<Bool, Never>)?
     private var watchdog: Task<Void, Never>?
@@ -281,10 +284,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         const check = () => {
             const article = location.pathname.startsWith('/compose/articles/');
             const reply = !article && (location.pathname.startsWith('/intent/') || location.pathname.startsWith('/compose/'));
-            const key = document.querySelector(article ? '[data-testid="twitterArticleReadView"]'
+            // Where a kept page rests, X's page that doesn't exist: there once X has started.
+            const resting = location.pathname === '/i/xpostgrid-blank';
+            const key = document.querySelector(resting ? '[role="main"]' : article ? '[data-testid="twitterArticleReadView"]'
                 : reply ? '[data-testid="tweetTextarea_0"]' : 'article[data-testid="tweet"]');
             // A post waits only for itself to settle, not for the replies coming in below it.
-            const post = !article && !reply;
+            const post = !article && !reply && !resting;
             const shape = key ? [post ? key.offsetHeight : document.documentElement.scrollHeight,
                 Math.round(key.getBoundingClientRect().top), (post ? key : document).querySelectorAll('img').length].join() : '';
             if (shape !== last) { last = shape; since = Date.now(); }
@@ -530,6 +535,15 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         if kind == .fresh { return ready = true }
         guard (message["url"] as? String).flatMap(URL.init(string:)) == webView.url else { return }
         if message["started"] as? Bool == true { started = true }
+        if replies, openOnStart, started, inSheet, let asked {
+            openOnStart = false
+            let task = switchTo(asked)
+            Task {
+                // Not there: the watchdog loads the page again, once (see `watch`).
+                if await task.value, inSheet, self.asked == asked, !ready { showAsked() }
+            }
+            return
+        }
         guard inSheet, webView.url == asked else { return }
         if kind == .post || composer != nil { showAsked() }
     }
@@ -581,8 +595,8 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
                                drafts: drafts.isEmpty ? nil : drafts, row: row)
         started = true
         // A reply's composer is shown once the post replied to is there too.
-        if replies, inSheet, !ready, webView.url == asked,
-           state["replying"] as? Bool == true || webView.url?.query?.contains("in_reply_to") != true {
+        if replies, inSheet, !ready, asked != nil, switching == nil, state["replying"] as? Bool == true,
+           webView.url?.path.hasPrefix("/compose/") == true {
             showAsked()
             failed = false
         }
@@ -590,9 +604,19 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
 
     func load(_ url: URL, onFailure: @escaping () -> Void) {
         self.onFailure = onFailure
-        if replies { watch(url) }
+        if replies {
+            watch(url)
+            return startForReply()
+        }
         guard webView.url != url else { return }
         loadPage(url)
+    }
+
+    /// X no longer opens a reply's composer from its address (it shows an empty one for a new post), so the reply page
+    /// is loaded to rest and taken from there to the post, whose Reply opens it (see `switchScript`).
+    private func startForReply(fresh: Bool = false) {
+        openOnStart = true
+        loadPage(restingPage, fresh: fresh)
     }
 
     /// Loads X in the page, which starts it again: what was known about the page before goes.
@@ -617,7 +641,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         watchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(7))
             guard let self, !Task.isCancelled, !self.ready else { return }
-            self.loadPage(url, fresh: true)
+            self.startForReply(fresh: true)
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, !self.ready else { return }
             self.failed = true
@@ -627,14 +651,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// Loads the reply asked for again, after it failed.
     func retry() {
         guard let asked else { return }
-        loadPage(asked, fresh: true)
         watch(asked)
+        startForReply(fresh: true)
     }
 
-    /// Where a kept page waits, out of sight: X's empty composer, or for posts an address X has nothing for.
-    private var restingPage: URL {
-        URL(string: replies ? "https://x.com/intent/post" : "https://x.com/i/xpostgrid-blank")!
-    }
+    /// Where a kept page waits, out of sight: an address X has nothing for.
+    private let restingPage = URL(string: "https://x.com/i/xpostgrid-blank")!
 
     private var canSwitch: Bool { switching != nil || (started && !webView.isLoading) }
 
@@ -651,7 +673,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             let done = (try? await self.webView.callAsyncJavaScript(Self.switchScript, arguments: ["target": target, "clear": clear],
                                                                     contentWorld: .page) as? Bool) == true
             if self.switching?.url == url { self.switching = nil }
-            if done, !clear { self.prepared = url }
+            if done, !clear { self.prepared = (url, self.webView.url) }
             return done
         }
         switching = (url, task)
@@ -661,7 +683,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// The pointer is on a card's reply button: X is taken to that reply's composer out of sight, so that a click
     /// shows it at once.
     func prepareReply(_ url: URL) {
-        guard replies, !inSheet, prepared != url, switching?.url != url, canSwitch else { return }
+        guard replies, !inSheet, prepared?.url != url, switching?.url != url, canSwitch else { return }
         _ = switchTo(url)
     }
 
@@ -673,11 +695,12 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
         inSheet = true
         failed = false
         asked = url
-        if prepared == url, switching == nil, webView.url == url, composer != nil {
+        if let prepared, prepared.url == url, switching == nil, webView.url == prepared.page, composer != nil {
             showAsked()
             return
         }
         ready = false
+        openOnStart = false
         #if DEBUG_PROBE
         if !replies { DebugProbe.time("open, can switch: \(canSwitch), started: \(started), loading: \(webView.isLoading)") }
         #endif
@@ -709,7 +732,8 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
             #endif
             // The watchdog may have loaded the page meanwhile, which also ends the switch.
             guard inSheet, asked == url, !ready, done || !webView.isLoading else { return }
-            if done { showAsked() } else { loadPage(url) }
+            // A reply not there: the watchdog loads the page again, once (see `watch`).
+            if done { showAsked() } else if !replies { loadPage(url) }
         }
     }
 
@@ -718,6 +742,7 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     /// is loaded instead.
     func reset() {
         inSheet = false
+        openOnStart = false
         replyMedia = []
         watchdog?.cancel()
         failed = false
@@ -756,8 +781,30 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     go('/i/xpostgrid-blank');
     if (target === '/i/xpostgrid-blank') return true;
     await pause(60);
+    // A reply: X shows an empty composer for a new post at a reply's address, so it goes to the post replied to
+    // and its Reply opens the composer, with the post in it.
+    const replyTo = target.match(/[?&]in_reply_to=(\d+)/)?.[1];
+    if (replyTo) {
+        go('/i/status/' + replyTo);
+        let own = null;
+        while (!own && Date.now() - started < 5000) {
+            await pause(40);
+            own = document.querySelector(`article[data-testid="tweet"] a[href*="/status/${replyTo}"]`)?.closest('article');
+        }
+        const button = own?.querySelector('[data-testid="reply"]');
+        if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+        button.click();
+        while (Date.now() - started < 7000) {
+            await pause(40);
+            if (!location.pathname.startsWith('/compose/') || !field()) continue;
+            if (!document.querySelector('[data-testid="tweetButton"]')) continue;
+            if (!document.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]')) continue;
+            await pause(120);
+            return true;
+        }
+        return false;
+    }
     go(target);
-    const replying = target.includes('in_reply_to');
     // A post: its own post is on the page (its time links to it) and has been still for a moment, its own pictures
     // in sight (its author's, its photos) come, or waited for no more than 0.4 s, after which they come in as it
     // shows (a link's picture can take two seconds more, the author's one); past three seconds, its own post is
@@ -789,7 +836,6 @@ final class PostPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDele
     while (Date.now() - started < 2500) {
         await pause(30);
         if (!field()) continue;
-        if (replying && !document.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]')) continue;
         await pause(120);
         if (clear) return !field()?.innerText.trim() && !document.querySelector('[data-testid="attachments"]');
         return true;

@@ -678,6 +678,12 @@ html.x-reader-composer-open #layers :is([data-testid="GrokDrawer"], [data-testid
     visibility: hidden !important;
 }
 
+/* X's newer layout has no #react-root: its page is in the body's own elements, and its menus and dialogs each float
+   in a portal of their own there. All but those portals are hidden. */
+html.x-reader-composer-open body:not(:has(> #react-root)) > :not([data-base-ui-portal], #x-reader-panel) {
+    visibility: hidden !important;
+}
+
 /* Native cards draw the timeline; the web cards stay laid out (for positions, text and actions) but unseen. The
    notifications and lists of people have no native cards, and keep showing theirs. */
 html.x-reader-native:not(.x-reader-web-cards-page) #x-reader-panel .x-reader-grid {

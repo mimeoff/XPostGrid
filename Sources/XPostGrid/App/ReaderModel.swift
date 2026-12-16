@@ -246,6 +246,7 @@ final class ReaderModel: NSObject, ObservableObject {
                 self.selectTopic(id)
             }
         }
+        DebugProbe.replyTo = { [weak self] path in self?.reply(to: path) }
         DebugProbe.openPost = { [weak self] path in
             if let path { self?.openPost(path) } else { self?.post = nil }
         }

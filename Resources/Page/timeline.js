@@ -336,18 +336,18 @@ function startReader() {
         }
         // A menu opened from a card (…, repost, share) floats above the cards the same way, until it and any
         // dialog it opened (report, embed…) are gone; X renders it a moment after the click.
-        if (menuOpenedAt && !document.querySelector('#layers [role="menu"]') && !dialogs.length &&
+        if (menuOpenedAt && !floating('menu') && !dialogs.length &&
             Date.now() - menuOpenedAt > 1000) {
             menuOpenedAt = 0;
         }
         if (deletingArticle) settleDeletedArticle();
-        if (document.querySelector('#layers [role="alertdialog"]')) {
+        if (floating('alertdialog')) {
             alertOpen = true;
         } else if (alertOpen) {
             alertOpen = false;
             alertClosedAt = Date.now();
         }
-        if (alertClosedAt && Date.now() - alertClosedAt < 800 && document.querySelector('#layers [role="menu"]')) {
+        if (alertClosedAt && Date.now() - alertClosedAt < 800 && floating('menu')) {
             alertClosedAt = 0;
             document.querySelector('main [aria-haspopup="menu"][aria-expanded="true"]')?.click();
         }
@@ -1597,8 +1597,15 @@ let nativeAnchor = null;
 // X anchors a post's menu to the original button, hidden under the cards, in page coordinates that move whenever
 // X's page scrolls. Once it renders it is pinned next to the card's button instead (kept on screen), and held
 // there while it stays open.
+// X's menus and questions float over its page: in #layers, or in X's newer layout in a portal of their own.
+function floating(role) {
+    return document.querySelector(`#layers [role="${role}"], [data-base-ui-portal] [role="${role}"]`);
+}
+
 function placeMenu(cardControl, tries = 0) {
-    const menu = document.querySelector('#layers [role="menu"]');
+    const found = floating('menu');
+    // In the newer layout the box placed is the portal's, which X moves the menu with.
+    const menu = found?.closest('[data-base-ui-portal] > *') || found;
     if (!menu) {
         if (tries < 40) setTimeout(() => placeMenu(cardControl, tries + 1), 25);
         return;
@@ -1612,7 +1619,7 @@ function placeMenu(cardControl, tries = 0) {
         top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - height - 8));
         const left = Math.min(Math.max(8, target.right - width), Math.max(8, window.innerWidth - width - 8));
         for (const [name, value] of [['position', 'fixed'], ['top', `${top}px`], ['left', `${left}px`],
-            ['right', 'auto'], ['bottom', 'auto']]) {
+            ['right', 'auto'], ['bottom', 'auto'], ['transform', 'none']]) {
             if (menu.style.getPropertyValue(name) !== value) menu.style.setProperty(name, value, 'important');
         }
         return true;
@@ -2033,7 +2040,8 @@ function analyticsLabel(text) {
 
 function translateAnalytics() {
     if (!uiChinese) return;
-    for (const root of [document.querySelector('main'), document.getElementById('layers')]) {
+    for (const root of [document.querySelector('main'), document.getElementById('layers'),
+        ...document.querySelectorAll('[data-base-ui-portal]')]) {
         if (!root) continue;
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
