@@ -304,6 +304,8 @@ function startReader() {
     function sync() {
         document.documentElement.classList.toggle('x-reader-analytics-page',
             /^\/i\/(?:account_analytics|analytics)(?:\/|$)/.test(location.pathname));
+        // X's newer layout gets the testids this script reads posts by (see x-layout.js).
+        globalThis.readerTagXLayout?.();
         syncMore();
         syncNav();
         const primary = document.querySelector('[data-testid="primaryColumn"]');
@@ -453,8 +455,9 @@ function startReader() {
             panel.scrollTop = 0;
         }
 
-        // The articles page has no primaryColumn: its list is in main.
-        const column = primary || (articles ? document.querySelector('main') : null);
+        // The articles page has no primaryColumn: its list is in main. Nor has X's newer layout where x-layout.js
+        // could not find its column.
+        const column = primary || document.querySelector('main');
         if (enabled && column) {
             const panelId = activeTab?.getAttribute('aria-controls');
             const activePanel = (panelId && document.getElementById(panelId)) || column;
@@ -464,7 +467,9 @@ function startReader() {
             // writing the previous one's card made the browser lay out the whole page again for each post, which
             // took most of a second per pass on a long timeline; this way there is one layout per pass.
             const found = [];
-            for (const node of activePanel.querySelectorAll(selector)) {
+            // The selected tab's panel, when it has the posts; X's newer layout names no panel for its tabs.
+            const source = activePanel.querySelector(selector) ? activePanel : column;
+            for (const node of source.querySelectorAll(selector)) {
                 if (people || articles) {
                     const person = readCell(node, people ? readPerson : readArticle);
                     // Where the person is on X's page, to bring them back for their button (see followFromCard).
@@ -495,6 +500,8 @@ function startReader() {
                     item.read = readSource(node, sourceTheme, false);
                 }
             }
+
+            if (!found.length) reportMissedPosts(column, selector);
 
             // X's list keeps only part of itself on its page and places each item with a translateY of its own,
             // reusing and adding elements as it scrolls, so the elements' order is not always the list's: the
@@ -714,6 +721,19 @@ function startReader() {
         articleMenuFor = null;
         setTimeout(scheduleSync, 300);
     }, true);
+
+    // When X's page shows posts but none were found to copy, X has likely changed its page again: the app logs
+    // what was there (at most once a minute), so the next change can be told from the log.
+    let missedReported = 0;
+    function reportMissedPosts(column, selector) {
+        const shown = document.querySelectorAll('main article, main [role="article"]').length;
+        if (!shown || Date.now() - missedReported < 60000) return;
+        missedReported = Date.now();
+        const testids = new Set(Array.from(document.querySelectorAll('main [data-testid]'), node => node.dataset.testid));
+        bridge.send('reader:diagnostic', 'no posts copied on ' + location.pathname + ': ' + shown +
+            ' articles in main, 0 matching ' + selector + ' in ' + (column?.dataset.testid || column?.tagName || 'nothing') +
+            '; testids in main: ' + Array.from(testids).slice(0, 30).join(' '));
+    }
 
     function scheduleSync() {
         if (scheduled) return;
@@ -1324,10 +1344,18 @@ function positionCards(entries) {
 }
 
 function postPath(article) {
-    const permalink = article.querySelector('[data-testid="User-Name"] time')?.closest('a');
+    const valid = path => /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(path || '');
+    const permalink = article.querySelector('[data-testid="User-Name"] time, [data-testid="User-Name"] a[data-x-reader-time]')?.closest('a');
     const url = permalink && URL.parse(permalink.href);
-    if (url?.origin !== location.origin || !/^\/[A-Za-z0-9_]+\/status\/\d+$/.test(url.pathname)) return null;
-    return url.pathname;
+    if (url?.origin === location.origin && valid(url.pathname)) return url.pathname;
+    // X's newer layout keeps the post's address on the element around it (see x-layout.js).
+    const wrapper = article.parentElement?.closest('[role="article"][data-href]');
+    if (wrapper && valid(wrapper.dataset.href)) return wrapper.dataset.href;
+    // Failing both, the post's first link to a post of its own, outside a quoted post.
+    const own = Array.from(article.querySelectorAll('a[href*="/status/"]'))
+        .map(link => !link.closest('[role="link"]') && URL.parse(link.href))
+        .find(link => link?.origin === location.origin && valid(link.pathname));
+    return own ? own.pathname : null;
 }
 
 // A post's text as X shows it: line breaks kept, emoji images as their characters, links inline.
@@ -1417,7 +1445,7 @@ function nativePost(copy) {
         return {
             name: parts[0] || '',
             handle: parts.find(part => part.startsWith('@')) || '',
-            time: name.querySelector('time')?.innerText.trim() || '',
+            time: name.querySelector('time, [data-x-reader-time]')?.innerText.trim() || '',
             verified: Boolean(name.querySelector('[data-testid="icon-verified"]'))
         };
     };
@@ -1606,7 +1634,7 @@ const postActions = {
 };
 
 function actionControls(article) {
-    const group = Array.from(article.querySelectorAll('[role="group"]')).find(element =>
+    const group = Array.from(article.querySelectorAll('[role="group"], [data-x-reader-actions]')).find(element =>
         element.querySelector(postActions.reply) && element.querySelector(postActions.like)
     );
     if (!group) return {};
@@ -2291,6 +2319,10 @@ function displayProfile(header, profile) {
 }
 
 function notificationLink(node) {
+    // X's newer layout keeps where a notification leads on the link element around it (see x-layout.js).
+    const wrapper = node.parentElement?.closest('[role="link"][data-href]');
+    const target = wrapper && URL.parse(wrapper.dataset.href, location.origin);
+    if (target && xOrigins.includes(target.origin)) return target.href;
     const direct = node.closest('a[href]');
     const anchors = direct ? [direct] : Array.from(node.querySelectorAll('a[href]'));
     const urls = [...new Set(anchors.map(anchor => URL.parse(anchor.href))
@@ -2314,7 +2346,7 @@ function listPosition(node) {
 
 // A notification's key leaves out the time as shown ("6 h"), which changes as it ages: its exact time stands for it.
 function notificationKey(node) {
-    const time = node.querySelector('time[datetime]');
+    const time = node.querySelector('time[datetime], [data-x-reader-time]');
     let text = node.innerText;
     if (time?.innerText) text = text.replace(time.innerText, '');
     text = text.replace(/\s+/g, ' ').trim();

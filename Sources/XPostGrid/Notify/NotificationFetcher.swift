@@ -70,6 +70,9 @@ final class NotificationFetcher: NSObject, WKNavigationDelegate {
 
         let controller = WKUserContentController()
         controller.add(rules)
+        // X's newer layout gets the testids the read script finds notifications by (see x-layout.js).
+        controller.addUserScript(WKUserScript(source: resourceText("x-layout", "js"), injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: Self.readScript, injectionTime: .atDocumentEnd,
                                               forMainFrameOnly: true, in: readerWorld))
         let configuration = WKWebViewConfiguration()
@@ -98,7 +101,16 @@ final class NotificationFetcher: NSObject, WKNavigationDelegate {
             if count > 0, quiet >= .milliseconds(600), (state["pictures"] as? Bool == true || quiet >= .seconds(3)) { break }
         }
         guard let page = webView, page === view, let state = await read(page, full: true) else { return [] }
-        return Self.notices(from: state["items"] ?? [])
+        let notices = Self.notices(from: state["items"] ?? [])
+        #if DEBUG_PROBE
+        print("NOTICES read \(notices.count) of \(state["count"] ?? 0) found, \(state["shown"] ?? 0) shown")
+        fflush(stdout)
+        #endif
+        // X's page shows notifications but none could be read: X has likely changed its page again.
+        if notices.isEmpty, let shown = state["shown"] as? Int, shown > 0 {
+            NSLog("XPostGrid: read no notifications from %d shown on X's page (%d matched)", shown, state["count"] as? Int ?? 0)
+        }
+        return notices
     }
 
     private func read(_ page: WKWebView, full: Bool) async -> [String: Any]? {
@@ -202,20 +214,44 @@ final class NotificationFetcher: NSObject, WKNavigationDelegate {
         };
         const kindOf = icon => {
             const d = icon?.querySelector('path')?.getAttribute('d') || '';
+            // X's newer layout names its icons.
+            const name = icon?.getAttribute('data-icon') || '';
+            if (/^icon-heart/.test(name)) return 'like';
+            if (/^icon-person/.test(name)) return 'follow';
+            if (/^icon-(repost|retweet)/.test(name)) return 'repost';
             const [r, g, b] = (getComputedStyle(icon || document.body).color.match(/\d+/g) || []).map(Number);
             if (d.startsWith('M20.884 13.19')) return 'like';
             if (d.startsWith('M17.863 13.44')) return 'follow';
             if (d.startsWith('M4.75 3.79') || (g > 150 && r < 60 && b < 150)) return 'repost';
             return 'other';
         };
+        // A post's time from its id (X's ids start with the time they were made, in milliseconds since 2010-11-04).
+        const idTime = path => {
+            const id = /\/status\/(\d+)$/.exec(path || '')?.[1];
+            return id ? new Date(Number((BigInt(id) >> 22n) + 1288834974657n)).toISOString() : '';
+        };
+        // Text without X's inline scripts, which a page that is never shown gives as text too.
+        const textOf = element => {
+            if (!element?.querySelector('script')) return element?.innerText || '';
+            const copy = element.cloneNode(true);
+            copy.querySelectorAll('script').forEach(script => script.remove());
+            return copy.textContent;
+        };
         const read = node => {
             const time = node.querySelector('time[datetime]');
+            // X's newer layout has no datetime: the time kept from its page (see x-layout.js).
+            const when = time?.dateTime || node.querySelector('[data-x-reader-datetime]')?.dataset.xReaderDatetime || '';
+            // The time as shown ("6 h"), left out of the headline: it changes as the notification ages.
+            const shownTime = time || node.querySelector('[data-x-reader-time]');
+            // Where it leads, in X's newer layout kept on the link element around it.
+            const wrapped = node.parentElement?.closest('[role="link"][data-href], [role="article"][data-href]')?.dataset.href;
             const tweetText = node.querySelector('[data-testid="tweetText"]');
             const excerpt = clean(tweetText?.innerText).slice(0, 280);
             const avatars = Array.from(node.querySelectorAll('[data-testid^="UserAvatar-Container-"]')).slice(0, 3);
             if (node.matches('article[data-testid="tweet"]')) {
-                const name = clean(node.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]);
-                const status = Array.from(node.querySelectorAll('a[href]'), pathOf)
+                const name = clean(node.querySelector('[id$="-author"] a [dir]')?.textContent ||
+                    node.querySelector('[data-testid="User-Name"]')?.innerText.split('\n')[0]);
+                const status = [wrapped, ...Array.from(node.querySelectorAll('a[href]'), pathOf)]
                     .find(path => path && /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(path));
                 if (!name || !status) return null;
                 // A reply names the account it answers above its text; a mention has it in the text.
@@ -223,35 +259,42 @@ final class NotificationFetcher: NSObject, WKNavigationDelegate {
                 const reply = Boolean(me) && Array.from(node.querySelectorAll('a[href]')).some(link =>
                     pathOf(link) === me && !link.closest('[data-testid="tweetText"], [data-testid="User-Name"]'));
                 return {
-                    key: status + ' ' + (time?.dateTime || ''), kind: reply ? 'reply' : 'mention', tint: '',
+                    key: status + ' ' + when, kind: reply ? 'reply' : 'mention', tint: '',
                     actors: [{ name, avatar: avatarOf(avatars[0]) }],
-                    headline: name, excerpt, time: time?.dateTime || '', link: status
+                    headline: name, excerpt, time: when || idTime(status), link: status
                 };
             }
             const icon = node.querySelector('svg');
-            let headline = node.innerText;
-            if (tweetText?.innerText) headline = headline.replace(tweetText.innerText, '');
-            if (time?.innerText) headline = headline.replace(time.innerText, '');
+            // X's newer layout labels the notification by what happened, first among its labels.
+            const label = document.getElementById((node.getAttribute('aria-labelledby') || '').split(/\s+/)[0] || '-');
+            let headline = textOf(label || node);
+            if (!label && tweetText?.innerText) headline = headline.replace(tweetText.innerText, '');
+            if (!label && shownTime?.innerText) headline = headline.replace(textOf(shownTime), '');
             headline = clean(headline).replace(/\s*·\s*$/, '');
             if (!headline) return null;
             const kind = kindOf(icon);
             const handles = avatars.map(avatar => avatar.dataset.testid.slice('UserAvatar-Container-'.length));
-            const status = Array.from(node.querySelectorAll('a[href]'), pathOf)
+            const status = [wrapped, ...Array.from(node.querySelectorAll('a[href]'), pathOf)]
                 .find(path => path && /^\/[A-Za-z0-9_]+\/status\/\d+$/.test(path));
             return {
-                key: JSON.stringify([headline, excerpt, time?.dateTime || '']), kind,
+                key: JSON.stringify([headline, excerpt, when]), kind,
                 tint: icon ? getComputedStyle(icon).color : '',
                 actors: avatars.map((avatar, i) => ({ name: handles[i], avatar: avatarOf(avatar) })),
-                headline, excerpt, time: time?.dateTime || '',
+                headline, excerpt, time: when,
                 link: status || (kind === 'follow' && handles.length === 1 ? '/' + handles[0] : null)
             };
         };
         globalThis.readNotices = full => {
+            globalThis.readerTagXLayout?.();
+            const selector = 'article[data-testid="tweet"], article[data-testid="notification"]';
+            // X's newer layout renders the list outside its main column in a window as narrow as this one.
             const column = document.querySelector('[data-testid="primaryColumn"]');
-            const nodes = column ? Array.from(column.querySelectorAll('article[data-testid="tweet"], article[data-testid="notification"]'))
-                .filter(node => !(node.matches('[data-testid="tweet"]') && node.closest('[data-testid="notification"]'))) : [];
+            const scope = column?.querySelector(selector) ? column : document.body;
+            const nodes = Array.from(scope.querySelectorAll(selector))
+                .filter(node => !(node.matches('[data-testid="tweet"]') && node.closest('[data-testid="notification"]')));
             return {
                 count: nodes.length,
+                shown: document.querySelectorAll('article').length,
                 shape: nodes.length + ':' + nodes.slice(0, 12).map(node => node.innerText.length).join(),
                 pictures: nodes.slice(0, 5).every(node =>
                     Array.from(node.querySelectorAll('[data-testid^="UserAvatar-Container-"]')).every(avatarOf)),

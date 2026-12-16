@@ -49,6 +49,10 @@ struct WorkbenchView: View {
     @State private var offset: CGFloat = 0
     /// The home timeline's tabs, kept here from the model (which the view does not observe as a whole).
     @State private var sources: [Topic] = []
+    /// Whether the page has shown no posts of the home timeline (feed.visible false), and whether that has lasted
+    /// long enough to say the posts could not be read rather than that they are loading.
+    @State private var feedHidden = true
+    @State private var unreadable = false
 
     private static let margin: CGFloat = 24
 
@@ -100,13 +104,31 @@ struct WorkbenchView: View {
         .overlay {
             if board.cards.isEmpty && board.queue.isEmpty {
                 VStack(spacing: 10) {
-                    ProgressView().controlSize(.small)
-                    Text(L("正在从首页时间线载入帖子…", "Loading posts from the home timeline…"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    if unreadable {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        Text(L("没能从 X 页面读到帖子", "Couldn't read posts from X's page"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Text(L("X 可能改了网页，可以点「刷新」重试", "X may have changed its page; click Refresh to try again"))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(L("正在从首页时间线载入帖子…", "Loading posts from the home timeline…"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .allowsHitTesting(false)
             }
+        }
+        .onReceive(model.$feed.map(\.visible).removeDuplicates().receive(on: RunLoop.main)) { feedHidden = !$0 }
+        // Ten seconds without posts from the page: the page has not found any on X's, rather than still loading.
+        .task(id: feedHidden) {
+            unreadable = false
+            guard feedHidden else { return }
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled, feedHidden { unreadable = true }
         }
         // A card put on the desk from the queue may leave the next place in view: the next comes in.
         .onChange(of: board.cards.count) { deal() }
