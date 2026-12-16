@@ -190,6 +190,8 @@ final class ReaderModel: NSObject, ObservableObject {
             source: "globalThis.readerTranslationTarget = \(jsStringLiteral(translator.target.tag));"
                 + "globalThis.readerUILanguage = \(jsStringLiteral(UILanguage.code));",
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: readerWorld))
+        controller.addUserScript(WKUserScript(source: resourceText("x-layout", "js"), injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: resourceText("timeline", "js"), injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: readerWorld))
         controller.addUserScript(WKUserScript(source: styleScript(timelineCSS, id: "x-reader-style"), injectionTime: .atDocumentEnd,
@@ -648,6 +650,9 @@ final class ReaderModel: NSObject, ObservableObject {
             guard let path = args.first as? String, path.hasPrefix("/"), !path.hasPrefix("//"),
                   let url = URL(string: path, relativeTo: Self.home)?.absoluteURL, isXURL(url) else { return }
             webView.load(URLRequest(url: url))
+        case "reader:diagnostic":
+            // The page found no posts to copy where X's page shows some (see timeline.js, reportMissedPosts).
+            NSLog("XPostGrid: %@", String((args.first as? String ?? "").prefix(2000)))
         case "reader:segment-loop":
             NSLog("XPostGrid: held a video segment X asked for over and over: %@", args.first as? String ?? "")
         case "reader:native-nav-unavailable":
